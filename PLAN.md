@@ -15,6 +15,9 @@ Companion docs:
 - [docs/data-sources.md](docs/data-sources.md) — where the data comes from, licenses, gotchas
 - [docs/architecture.md](docs/architecture.md) — module layout, formats, renderer, camera, streaming
 
+**Build order (agreed):** M0 ✅ → M1 network view ✅ → **M2 Shinjuku x-ray (next)** → M3
+platform-level trains → M4 streaming, then Shibuya → Tokyo → Ueno → Ikebukuro → M5 UI. See §5.
+
 ---
 
 ## 1. What we are building
@@ -144,10 +147,14 @@ Two consequences worth planning for:
 
 ### 2.5 WebGPU first, WebGL2 as a scoped fallback
 
-WebGPU is the primary backend. A thin RHI (~600 lines) sits under the renderer so a WebGL2
-backend can serve older mobile. The fallback ships **reduced**: no compute, simpler OIT,
-lower instance counts. Do not let the abstraction hold WebGPU back — the RHI is shaped like
-WebGPU and WebGL2 emulates it, never the reverse.
+WebGPU is the primary backend. A WebGL2 fallback can serve older mobile, shipping **reduced**:
+no compute, simpler OIT, lower instance counts.
+
+**The RHI does not exist yet, on purpose.** M1 talks to WebGPU directly. An abstraction written
+against a single implementation is an abstraction guessed at; the seams are already where they
+need to be (pipeline creation, per-frame uniform upload, one draw per pass), and extraction
+happens when a second backend exists and can argue back. Do not let the abstraction hold WebGPU
+back — it should be shaped like WebGPU, with WebGL2 emulating it, never the reverse.
 
 ### 2.6 Custom binary asset format, not glTF
 
@@ -223,7 +230,16 @@ Every other source below (OSM, PLATEAU, N02, coastline, holidays) needs no key a
 
 ## 5. Milestones
 
-### M0 — Foundations (no rendering yet)
+### M0 — Foundations (no rendering yet) — ✅ done
+
+Delivered: esbuild dev server + gts + split `src`/`tools` tsconfigs; `fetch-odpt.ts` against the
+key-free public endpoint with two-level cap paging; `fetch-n02.ts` and `fetch-basemap.ts` over
+KSJ; data-shape guard tests. `npm run fetch` pulls ~350 MB reproducibly with no credentials, and
+headless WebGPU is confirmed working for the M1 golden-screenshot harness.
+
+Still outstanding from the original M0 list: `fetch-osm.ts`, `fetch-plateau.ts`,
+`make-fixture.ts` and `complexes.json` — none are needed until M2, so they move there.
+
 
 - Repo scaffold: esbuild dev server with HMR-ish reload, gts, tsconfig strict, npm scripts.
 - **Build against the key-free public endpoint from day one** (§4). Structure `fetch-odpt.ts` so
@@ -250,12 +266,36 @@ Every other source below (OSM, PLATEAU, N02, coastline, holidays) needs no key a
 **Done when:** `npm run fetch` populates `data/raw/` reproducibly, `complexes.json` accounts for
 every operator in §2.1, and the license story is settled.
 
-### M1 — Network view
+### M1 — Network view — ✅ done
 
-**Recommended first**, because it is fully unblocked and it de-risks the hardest shared
-machinery — the clock, `pose(trainId, t)`, the camera, the line renderer — against real Toei
-data without waiting on a key or writing a single line of geometry extrusion. If you'd rather
-see Shinjuku standing up first, swap M1 and M2; nothing here depends on the order.
+First, because it is fully unblocked and it de-risks the hardest shared machinery — the clock,
+`pose(trainId, t)`, the camera, the line renderer — against real Toei data without waiting on a
+key or writing a single line of geometry extrusion.
+
+**Delivered.** 5600 Toei trains over a Kanto backdrop, positions derived purely from published
+timetables and a user-controlled clock. `npm run assets` builds a 239 KiB basemap (coast, rivers,
+lakes, every Kanto rail line) and a 1.3 MiB timetable bundle; the page loads both and runs.
+26 tests, lint and typecheck clean.
+
+Measured behaviour, which is the real acceptance test: **Wednesday 08:00 → 162 trains running;
+Wednesday 14:00 → 98; Sunday 08:00 → 104 and flat all day; 04:00 → zero.** That weekday rush /
+midday / weekend shape falls straight out of the data.
+
+Three bugs worth remembering, all found by tests rather than by looking:
+
+1. **Oedo loop collapse (27 km per second).** Tochomae closes the Oedo Line's "6" shape and so
+   appears *twice* in station order; resolving its id to one arc turned an 0.8 km hop into a
+   27.6 km leap. Fixed by picking the occurrence nearest the previous stop.
+2. **Zero-duration tram runs.** Minute-resolution times give the Arakawa tram 460 m hops in
+   zero seconds. Fixed by borrowing up to 60 s from each adjacent dwell.
+3. **Triangular speed fallback doubling peak speed** to 180 km/h on 75 km/h track. Replaced
+   with constant speed, which is what a schedule-limited train actually does.
+
+Max instantaneous speed went from 1966 km/h to 100 km/h across all 14.3 M sampled positions.
+
+**Deferred to M2 deliberately:** station positions snap to the nearest route *vertex* (up to
+90 m error) — sub-pixel here, but platform-level work needs nearest-point-on-segment. The land
+/water backdrop is outlines only, not fills.
 
 - Math lib (`vec3/vec4/mat4/quat`, doubles on CPU), ENU projection, camera-relative transforms.
 - RHI over WebGPU; orbit camera with critically-damped smoothing.
@@ -267,8 +307,8 @@ see Shinjuku standing up first, swap M1 and M2; nothing here depends on the orde
 - Honest coverage indication: lines without timetable data are dimmed and labelled as such, not
   silently shown empty.
 
-**Done when:** you can watch Toei's ~700 daily Oedo trains circulate over a recognisable Tokyo
-at 06:00 and see the network go quiet at 01:00 — and scrubbing the clock is instant.
+**Done when:** you can watch Toei's trains circulate over a recognisable Tokyo and see the
+network go quiet overnight — and scrubbing the clock is instant. ✅
 
 ### M2 — X-ray of the whole Shinjuku complex
 

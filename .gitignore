@@ -1,0 +1,20 @@
+node_modules/
+build/
+.claude
+
+# Fetched source data — reproducible via `npm run fetch`, never committed.
+# See docs/data-sources.md §7 for the layout and why raw/ is disposable.
+data/raw/
+
+# Generated asset bundles — rebuild with `npm run assets`.
+assets/
+
+# Local secrets. ODPT works without a key against the public endpoint;
+# this is only for the approved-account base URL.
+.env
+.env.local
+
+.DS_Store
+*.log
+
+*.tsbuildinfo

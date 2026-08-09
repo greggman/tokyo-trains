@@ -1,0 +1,220 @@
+/**
+ * Build a per-railway route polyline from N02 segments and ODPT station order.
+ *
+ * N02 ships a line as unordered fragments, so a route is recovered by treating
+ * the fragments as a graph and finding the shortest path between consecutive
+ * stations. That handles loops, branches and reversals without special cases —
+ * which matters here because the Oedo Line is a loop with a tail, not a chain.
+ */
+
+export interface RouteStation {
+  id: string;
+  /** Arc length along the route, metres. */
+  arc: number;
+  /** How far the published station coordinate sat from the track, metres. */
+  snapError: number;
+}
+
+export interface Route {
+  /** Interleaved ENU x,z. */
+  points: Float32Array;
+  /** Cumulative arc length per point, metres. */
+  arcs: Float32Array;
+  stations: RouteStation[];
+  lengthM: number;
+  /** Station pairs no path could be found for; the route jumps straight across. */
+  gaps: Array<[string, string]>;
+}
+
+/** Quantisation for merging coincident fragment endpoints, in metres. */
+const WELD = 1.0;
+
+interface Graph {
+  xs: number[];
+  zs: number[];
+  adjacency: Map<number, Array<{to: number; w: number}>>;
+}
+
+function buildGraph(segments: Float32Array[]): Graph {
+  const index = new Map<string, number>();
+  const xs: number[] = [];
+  const zs: number[] = [];
+  const adjacency = new Map<number, Array<{to: number; w: number}>>();
+
+  const nodeAt = (x: number, z: number): number => {
+    const key = `${Math.round(x / WELD)},${Math.round(z / WELD)}`;
+    let id = index.get(key);
+    if (id === undefined) {
+      id = xs.length;
+      index.set(key, id);
+      xs.push(x);
+      zs.push(z);
+      adjacency.set(id, []);
+    }
+    return id;
+  };
+
+  for (const seg of segments) {
+    let prev = nodeAt(seg[0]!, seg[1]!);
+    for (let i = 2; i < seg.length; i += 2) {
+      const cur = nodeAt(seg[i]!, seg[i + 1]!);
+      if (cur === prev) continue;
+      const w = Math.hypot(xs[cur]! - xs[prev]!, zs[cur]! - zs[prev]!);
+      adjacency.get(prev)!.push({to: cur, w});
+      adjacency.get(cur)!.push({to: prev, w});
+      prev = cur;
+    }
+  }
+
+  return {xs, zs, adjacency};
+}
+
+function nearestNode(
+  g: Graph,
+  x: number,
+  z: number,
+): {node: number; dist: number} {
+  let best = -1;
+  let bestSq = Infinity;
+  for (let i = 0; i < g.xs.length; i++) {
+    const dx = g.xs[i]! - x;
+    const dz = g.zs[i]! - z;
+    const d = dx * dx + dz * dz;
+    if (d < bestSq) {
+      bestSq = d;
+      best = i;
+    }
+  }
+  return {node: best, dist: Math.sqrt(bestSq)};
+}
+
+/**
+ * Dijkstra with a binary heap. Route graphs are small (a few thousand nodes) but
+ * this runs once per station pair, so a linear scan would be needlessly quadratic.
+ */
+function shortestPath(g: Graph, from: number, to: number): number[] | null {
+  const n = g.xs.length;
+  const dist = new Float64Array(n).fill(Infinity);
+  const prev = new Int32Array(n).fill(-1);
+  dist[from] = 0;
+
+  const heap: Array<[number, number]> = [[0, from]];
+  const push = (d: number, node: number) => {
+    heap.push([d, node]);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (heap[parent]![0] <= heap[i]![0]) break;
+      [heap[parent], heap[i]] = [heap[i]!, heap[parent]!];
+      i = parent;
+    }
+  };
+  const pop = (): [number, number] | undefined => {
+    if (heap.length === 0) return undefined;
+    const top = heap[0]!;
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let small = i;
+        if (l < heap.length && heap[l]![0] < heap[small]![0]) small = l;
+        if (r < heap.length && heap[r]![0] < heap[small]![0]) small = r;
+        if (small === i) break;
+        [heap[small], heap[i]] = [heap[i]!, heap[small]!];
+        i = small;
+      }
+    }
+    return top;
+  };
+
+  const done = new Uint8Array(n);
+  for (;;) {
+    const top = pop();
+    if (!top) break;
+    const [d, u] = top;
+    if (done[u]) continue;
+    done[u] = 1;
+    if (u === to) break;
+    for (const {to: v, w} of g.adjacency.get(u) ?? []) {
+      const nd = d + w;
+      if (nd < dist[v]!) {
+        dist[v] = nd;
+        prev[v] = u;
+        push(nd, v);
+      }
+    }
+  }
+
+  if (dist[to] === Infinity) return null;
+  const path: number[] = [];
+  for (let at = to; at !== -1; at = prev[at]!) path.push(at);
+  return path.reverse();
+}
+
+export function buildRoute(
+  segments: Float32Array[],
+  stations: Array<{id: string; x: number; z: number}>,
+): Route {
+  const g = buildGraph(segments);
+  const gaps: Array<[string, string]> = [];
+
+  const snapped = stations.map(s => ({
+    ...s,
+    ...nearestNode(g, s.x, s.z),
+  }));
+
+  const px: number[] = [];
+  const pz: number[] = [];
+  const arcs: number[] = [];
+  const out: RouteStation[] = [];
+  let total = 0;
+
+  const pushPoint = (x: number, z: number) => {
+    if (px.length > 0) {
+      const d = Math.hypot(x - px[px.length - 1]!, z - pz[pz.length - 1]!);
+      if (d < 1e-6) return;
+      total += d;
+    }
+    px.push(x);
+    pz.push(z);
+    arcs.push(total);
+  };
+
+  for (let i = 0; i < snapped.length; i++) {
+    const s = snapped[i]!;
+    if (i === 0) {
+      pushPoint(g.xs[s.node]!, g.zs[s.node]!);
+    } else {
+      const path = shortestPath(g, snapped[i - 1]!.node, s.node);
+      if (path) {
+        // Skip the first node: it is the previous station, already emitted.
+        for (let k = 1; k < path.length; k++) {
+          pushPoint(g.xs[path[k]!]!, g.zs[path[k]!]!);
+        }
+      } else {
+        // Disconnected fragments: jump straight there rather than dropping the
+        // station, and record it so the build can report the damage.
+        gaps.push([snapped[i - 1]!.id, s.id]);
+        pushPoint(g.xs[s.node]!, g.zs[s.node]!);
+      }
+    }
+    out.push({id: s.id, arc: total, snapError: s.dist});
+  }
+
+  const points = new Float32Array(px.length * 2);
+  for (let i = 0; i < px.length; i++) {
+    points[i * 2] = px[i]!;
+    points[i * 2 + 1] = pz[i]!;
+  }
+
+  return {
+    points,
+    arcs: Float32Array.from(arcs),
+    stations: out,
+    lengthM: total,
+    gaps,
+  };
+}

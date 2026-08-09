@@ -1,0 +1,39 @@
+// Node-side offline pipeline. No DOM lib: these scripts run under `node` with
+// native TypeScript type-stripping, never in a browser.
+//
+// Type-stripping ERASES types, it does not compile them, so these scripts must
+// avoid any TypeScript construct that emits runtime code:
+//   no enums, no namespaces, no parameter properties, no decorators,
+//   and relative imports must carry their `.ts` extension.
+// tsc will happily accept all of those, so the error only shows up at run time.
+{
+  "extends": "../node_modules/gts/tsconfig-google.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "nodenext",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "rootDir": ".."
+  },
+  // Parts of src/ that are deliberately environment-neutral (no DOM, no Node) so
+  // the offline pipeline and the renderer agree by construction rather than by
+  // duplicated constants — the ENU projection and the asset format above all.
+  // Anything added here must stay free of DOM types or this config will reject it,
+  // which is the intended guard rather than an inconvenience.
+  "include": [
+    "**/*.ts",
+    "../src/core/geo.ts",
+    "../src/core/math/**/*.ts",
+    "../src/assets/stn-format.ts"
+  ],
+  "exclude": ["../node_modules"]
+}

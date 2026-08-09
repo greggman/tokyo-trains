@@ -1,0 +1,14 @@
+{
+  "extends": "./node_modules/gts",
+  "parserOptions": {
+    "project": ["./tsconfig.json", "./tools/tsconfig.json", "./test/tsconfig.json"]
+  },
+  "overrides": [
+    {
+      "files": ["test/**/*.ts"],
+      "rules": {
+        "@typescript-eslint/no-floating-promises": "off"
+      }
+    }
+  ]
+}

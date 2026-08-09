@@ -66,9 +66,14 @@ test/                     # unit tests + screenshot goldens
 
 - **World frame:** ENU metres about origin `35.6896 N, 139.7006 E` (Shinjuku Station).
 - **Render frame:** Y-up right-handed — `x = East, y = Up, z = South` (i.e. `z = -North`).
-- **CPU** keeps positions as `Float64Array`. **GPU** receives camera-relative `Float32Array`:
-  every frame, node world transforms are rebased by subtracting the camera's double-precision
-  position before conversion. At 40 km this is the difference between visible jitter and none.
+- **CPU** keeps positions as `Float64Array`; the GPU gets absolute `Float32Array`.
+  **There is no camera-relative rebasing, and measurement says there should not be.** This world
+  is ~200 km across with the origin at its centre, so worst-case f32 resolution is 0.6 mm at
+  Ikebukuro (a pixel is ~190 mm at complex zoom) and 13 mm at the far corner of the Kanto view
+  (a pixel is ~93 m) — margins of 300x and 7000x. Rebasing would buy nothing and cost a
+  coordinate system. The view-projection is built in f64 and narrowed on upload, so the
+  large-value cancellation happens in double precision where it is exact.
+  Revisit only if the world grows past a few thousand km or the origin moves off-centre.
 - Vertex positions inside a chunk are quantized to `u16` in a per-chunk AABB and dequantized in
   the vertex shader. Halves memory and bandwidth; 16 bits over a 200 m chunk is 3 mm.
 - The network tier stretches the world far past Tokyo — N02 covers all of Japan, ~1500 km end to
@@ -258,8 +263,21 @@ position + tangent by binary search and lerp. A `StopPoint` binds an ODPT statio
 `railDirection` to an arc-length `s` on a specific track.
 
 Building tracks: OSM `railway=rail|subway` ways give in-complex geometry with correct topology;
-N02 `RailroadSection` gives the inter-station runs. Stitch by matching endpoints within a
-tolerance, then resample to uniform spacing and smooth.
+N02 `RailroadSection` gives the inter-station runs. N02 ships a line as unordered fragments, so
+`tools/lib/route-graph.ts` welds their endpoints into a graph and runs Dijkstra between
+consecutive stations. That handles loops, branches and reversals with no special cases, and the
+resulting route lengths match published figures to ~0.5% (Oedo 40.6 km vs 40.7 published).
+
+**A station can appear more than once in station order, and collapsing that is a real bug.**
+The Oedo Line is a "6": it opens and closes at Tochomae, which therefore sits at both arc 0.0 km
+and 28.4 km. Mapping the station id to a single arc turned the 0.8 km hop from
+Shinjuku-nishiguchi into a 27.6 km leap. Resolve an id to the occurrence nearest the previous
+stop — trains only ever move to an adjacent call, so nearest-to-previous is both correct and
+sufficient, and needs no search.
+
+Station positions are currently snapped to the nearest route *vertex*, which costs up to 90 m of
+error. That is sub-pixel at network zoom but **not good enough for M3**, where platform-level
+placement needs the nearest point on the nearest segment, splitting the segment to insert it.
 
 Bind stop points by **ODPT station ID**, never by name — a complex holds several stations
 sharing the name "Shinjuku" across operators, and one operator (Toei Oedo) holds two
@@ -278,7 +296,22 @@ type Run = {
 type TrainSchedule = { runs: Run[]; dwells: Dwell[]; carCount: number; typeId: number };
 ```
 
-Missing `arrivalTime` → synthesize as `nextDeparture - dwell(stationClass)`.
+Missing `arrivalTime` → synthesize as `nextDeparture - dwell(stationClass)`. **Toei does not
+need this** — every intermediate stop publishes both arrival and departure (§2.2 of
+data-sources). Keep the fallback for operators that turn out to be thinner.
+
+**Minute-resolution schedules need repair before they are usable.** ODPT publishes HH:MM, which
+is coarser than the events being described, and two failure modes follow:
+
+- *Zero-duration runs.* The Arakawa tram covers 460 m hops in well under a minute, so a stop's
+  arrival routinely equals the previous stop's departure — zero seconds to cover real distance.
+  `build-timetable.ts` repairs this by letting the train depart earlier (eating its own dwell)
+  and then arrive later (eating the next dwell), up to 60 s each. Dwell is the most likely part
+  of a minute-rounded schedule to be fictional, so that is what gets spent. Left alone, ~1% of
+  runs teleport.
+- *Implausible average speeds.* ~0.3% of runs imply over 90 km/h on track limited to ~75. That
+  is rounding, not error, and honouring the booked time matters more than capping the speed —
+  see §6.3 on why the profile must not "fix" it by sprinting.
 
 **Terminals.** Odakyu and Keio terminate at Shinjuku, so a train arrives, dwells (often several
 minutes), then departs back the way it came as a *different train number*. Model this as two
@@ -298,9 +331,14 @@ Linear interpolation looks wrong — trains visibly ease. Use a **trapezoidal sp
 fitted to `(distance, duration)`:
 
 given `d = sEnd - sStart` and `T = tArrive - tDepart`, pick cruise speed `v` and accel `a` such
-that `d = v*T - v²/a`. Solve for `v` with `a` clamped to a plausible 0.8–1.1 m/s²; if no
-solution exists (schedule too tight), fall back to a triangular profile and scale. Deterministic,
+that `d = v*T - v²/a`. Solve for `v` with `a` clamped to a plausible 0.8–1.1 m/s². Deterministic,
 closed-form, no integration — which is what makes scrubbing free.
+
+**When no solution exists, fall back to constant speed, not a triangular profile.** A triangle
+satisfies the schedule by peaking at *twice* the average, which turned minute-rounding artifacts
+into 180 km/h trains on 75 km/h track. A train that cannot make its booked time is speed-limited,
+not acceleration-limited, so running it flat and on time is the least wrong reading. This single
+choice moved the measured maximum from 180 km/h to 100.
 
 ### 6.3.5 Network-tier positions
 

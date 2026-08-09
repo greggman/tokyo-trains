@@ -1,0 +1,32 @@
+{
+  "name": "t-subway",
+  "version": "0.0.1",
+  "description": "X-ray 3D viewer for Tokyo rail station complexes",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node tools/dev-server.ts",
+    "build": "node tools/build.ts",
+    "fetch": "npm run fetch:odpt && npm run fetch:n02 && npm run fetch:basemap",
+    "fetch:odpt": "node tools/fetch-odpt.ts",
+    "fetch:n02": "node tools/fetch-n02.ts",
+    "fetch:basemap": "node tools/fetch-basemap.ts",
+    "lint": "gts lint",
+    "fix": "gts fix",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tools/tsconfig.json && tsc -p test/tsconfig.json",
+    "test": "node --test test/**/*.test.ts",
+    "build:basemap": "node tools/build-basemap.ts",
+    "assets": "npm run build:basemap && npm run build:timetable"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@webgpu/types": "^0.1.71",
+    "esbuild": "^0.25.0",
+    "gts": "^6.0.2",
+    "puppeteer": "^25.5.0",
+    "typescript": "^5.7.0"
+  }
+}

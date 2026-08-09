@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>t-subway — Tokyo network</title>
+    <style>
+      :root {
+        --bg: #05070c;
+        --panel: rgba(14, 20, 30, 0.82);
+        --edge: rgba(120, 150, 190, 0.18);
+        --fg: #c8d4e4;
+        --dim: #7d8da3;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        font: 12px/1.45 ui-sans-serif, system-ui, sans-serif;
+        overflow: hidden;
+        -webkit-text-size-adjust: 100%;
+      }
+      #view {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        text-align: center;
+        white-space: pre-line;
+        pointer-events: none;
+      }
+      #ui {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+          env(safe-area-inset-left);
+      }
+      .panel {
+        position: absolute;
+        background: var(--panel);
+        border: 1px solid var(--edge);
+        border-radius: 10px;
+        padding: 10px 12px;
+        pointer-events: auto;
+        backdrop-filter: blur(8px);
+      }
+      .clock {
+        left: 12px;
+        top: 12px;
+        width: 250px;
+      }
+      .legend {
+        right: 12px;
+        top: 12px;
+        width: 210px;
+        max-height: calc(100% - 90px);
+        overflow-y: auto;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .readout {
+        flex: 1;
+      }
+      .time {
+        font: 600 20px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
+        letter-spacing: 0.02em;
+      }
+      .day {
+        color: var(--dim);
+        font-size: 11px;
+      }
+      button {
+        font: inherit;
+        color: var(--fg);
+        background: rgba(120, 150, 190, 0.12);
+        border: 1px solid var(--edge);
+        border-radius: 6px;
+        padding: 4px 9px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: rgba(120, 150, 190, 0.24);
+      }
+      button.active {
+        background: rgba(120, 190, 255, 0.3);
+        border-color: rgba(140, 200, 255, 0.5);
+      }
+      .play {
+        width: 34px;
+      }
+      .date {
+        width: 100%;
+        margin-top: 8px;
+        font: inherit;
+        color: var(--fg);
+        background: rgba(120, 150, 190, 0.12);
+        border: 1px solid var(--edge);
+        border-radius: 6px;
+        padding: 3px 6px;
+        color-scheme: dark;
+      }
+      .scrub {
+        width: 100%;
+        margin: 10px 0 6px;
+        accent-color: #6fa8dc;
+      }
+      .rates {
+        gap: 5px;
+      }
+      .rates button {
+        flex: 1;
+        padding: 3px 0;
+      }
+      .count {
+        margin-top: 8px;
+        color: var(--dim);
+        font-size: 11px;
+      }
+      .entry {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 2px 0;
+      }
+      .entry.muted {
+        opacity: 0.55;
+      }
+      .swatch {
+        width: 14px;
+        height: 3px;
+        border-radius: 2px;
+        flex: none;
+      }
+      .note {
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px solid var(--edge);
+        color: var(--dim);
+        font-size: 10.5px;
+      }
+      .attribution {
+        position: absolute;
+        left: 12px;
+        bottom: 10px;
+        color: var(--dim);
+        font-size: 10px;
+        opacity: 0.75;
+        max-width: 60%;
+      }
+      @media (max-width: 640px) {
+        .clock {
+          left: 8px;
+          right: 8px;
+          top: 8px;
+          width: auto;
+        }
+        .legend {
+          right: 8px;
+          left: 8px;
+          top: auto;
+          bottom: 8px;
+          width: auto;
+          max-height: 34%;
+        }
+        .attribution {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="ui"></div>
+    <div id="boot"></div>
+    <script type="module" src="/build/main.js"></script>
+  </body>
+</html>

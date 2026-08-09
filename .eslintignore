@@ -1,0 +1,7 @@
+build/
+node_modules/
+data/
+assets/
+
+# Plain-JS screenshot harness; not part of the typed project.
+test/visual/

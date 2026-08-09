@@ -87,7 +87,19 @@ Verified working (August 2026), all without a key:
 | `odpt:Calendar` / `RailDirection` / `TrainType` / `TrainInformation` | 104 / 12 / 8 / 6 |
 
 **The 1000-item cap is escaped by filtering**, not by an offset parameter: query per
-`odpt:railway`, and per `odpt:calendar` if a single railway ever exceeds 1000.
+`odpt:railway`, and per `odpt:calendar` if a single railway ever exceeds 1000. This is not
+hypothetical — as fetched, **Arakawa (1060) and Asakusa (1260) both exceed it** and require the
+second split. `tools/fetch-odpt.ts` implements both levels and throws rather than silently
+returning truncated timetables if a railway/calendar pair still hits the cap.
+
+Full fetched inventory: 6 railways, 149 stations, 634 station timetables, **5600 train
+timetables** (122,258 individual calls), 6514 objects total, ~65 MB of JSON.
+
+**Calendar names are per-railway, not global.** The Arakawa Line uses three separate calendars
+(`Weekday`, `Saturday`, `Holiday`) while Asakusa uses two (`Weekday`, `SaturdayHoliday`). Do not
+assume the Weekday/SaturdayHoliday pair — derive the calendar set per railway from its own data.
+There are ~104 `odpt:Calendar` objects system-wide, so paging must narrow to the ones a railway
+actually uses (read them off the truncated first batch) rather than iterating all of them.
 
 Confirmed Shinjuku-area station IDs — note these are the real ones, not guesses:
 
@@ -121,9 +133,9 @@ A real `odpt:TrainTimetable` record, for reference (Oedo, Saturday/holiday):
 }
 ```
 
-Two things that sample confirms, both already flagged as gotchas below: **`arrivalTime` is
-absent** (departure only), and the Oedo Line uses `InnerLoop`/`OuterLoop` rail directions rather
-than a simple up/down pair.
+Note the Oedo Line uses `InnerLoop`/`OuterLoop` rail directions rather than a simple up/down
+pair. The single `trainTimetableObject` shown is the *first* stop, which is departure-only —
+intermediate stops carry both arrival and departure (see the gotchas below).
 
 **What is *not* on the public endpoint:** `odpt:Railway` carries no `ug:region` geometry, so
 track centrelines must come from OSM and N02 regardless of key status. `odpt:Railway` *does*
@@ -145,10 +157,19 @@ carry `odpt:color`, which is exactly what the network view needs for line colour
 
 ### 2.2 Gotchas
 
-- **`arrivalTime` is often absent.** Many operators publish departure only. The generator must
-  synthesize an arrival by subtracting a per-station-type dwell (20–60 s) from the departure.
-- **Times past midnight.** Service days run past 24:00. Store everything as *seconds since
-  service-day start (03:00 local)* and normalize on ingest.
+- **`arrivalTime` may be absent.** Some operators publish departure only, and the generator then
+  synthesizes an arrival by subtracting a per-station-type dwell (20–60 s).
+  **Toei is not one of them** — measured over the full fetch, all 111,058 intermediate stops
+  carry both arrival and departure; only the first stop (departure only) and last (arrival only)
+  are one-sided. Real dwell times, no synthesis needed. Re-check per operator.
+- **Times are minute-resolution, and that is coarser than the events.** Zero-second runs are
+  common on closely-spaced stops (the Arakawa tram), and ~0.3% of runs imply speeds above the
+  line limit. Both need handling in the builder — see docs/architecture.md §6.2.
+- **Times past midnight.** Service days run past 24:00, but ODPT does *not* use "25:30" — it
+  writes "00:30" and the sequence simply decreases across midnight (88 of 5600 Toei trains do
+  this). Store everything as *seconds since service-day start (03:00 local)*: after that
+  transform, all 5600 Toei trains are strictly monotonic. The 03:00 boundary is safe because no
+  Toei service runs between 03:00 and 05:00.
 - **`trainTimetableObject` entries can lack a station** at terminal/depot ends.
 - **Calendar → date mapping is ours to do.** `SaturdayHoliday` needs the Japanese public
   holiday list; a Wednesday holiday uses the Saturday timetable.
@@ -309,11 +330,43 @@ just within one) and for bootstrapping other cities later.
 - Dataset: <https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-v3_0.html>
 - Download site: <https://nlftp.mlit.go.jp/ksj/>
 
-Contents: `N02-RailroadSection` (line polylines with operator + line name) and station features
-where **the station is a LineString along the platform**, which is convenient — it gives us a
-stop point and a platform axis in one go. Available as Shapefile / GML / GeoJSON.
+Current vintage is **N02-25**, a single 14 MB nationwide zip at
+`https://nlftp.mlit.go.jp/ksj/gml/data/N02/N02-25/N02-25_GML.zip` — no key, no form.
+
+**It ships GeoJSON directly** (alongside Shapefile and GML, in both UTF-8 and Shift-JIS
+variants), so no shapefile parser is needed anywhere in this project.
+
+Verified contents: `N02-25_RailroadSection.geojson` holds **21,933 LineString features across
+177 operators**, and `N02-25_Station.geojson` gives stations as **LineStrings along the
+platform** — convenient, since that yields a stop point and a platform axis in one go.
+
+Properties are opaque codes: `N02_003` is the line name, `N02_004` the operator. Both are
+Japanese display strings, so the join to ODPT is by name and **fuzzy** — the Oedo Line is
+`大江戸線` / `東京都` in N02 (89 segments) versus `odpt.Railway:Toei.Oedo` /
+`odpt.Operator:Toei` in ODPT. Budget for a hand-maintained override table.
 
 2D only. Attribution required.
+
+### 5.1 Other KSJ datasets, and their versioning trap
+
+MLIT versions each dataset by **data vintage, not release counter**, and there is no
+discoverable index — every URL has to be probed. These are verified working:
+
+| Purpose | Dataset | URL shape |
+| --- | --- | --- |
+| Rail | `N02-25` | nationwide, one zip |
+| Coastline | `C23-06` | **per prefecture** — `C23-06_13_GML.zip` |
+| Rivers | `W05-08` | **per prefecture** |
+| Lakes | `W09-05` | nationwide, one zip |
+
+Two traps worth knowing before adding a dataset:
+
+- **The versions are wildly out of step.** Rail is at `-25` while coastline is frozen at `-06`.
+  Guessing a recent year 404s.
+- **Per-prefecture archives are legitimately absent** where the feature does not occur: there is
+  no `C23` coastline for landlocked Tochigi, Gunma, Saitama or Yamanashi. A fetcher must treat
+  those 404s as "not applicable" and carry on, while still failing loudly on a genuinely missing
+  nationwide archive. `tools/lib/ksj.ts` does exactly this.
 
 ---
 
@@ -322,11 +375,13 @@ stop point and a platform axis in one go. Available as Shapefile / GML / GeoJSON
 At full zoom-out the rail network needs a ground to sit on, or it reads as lines floating in
 void. A coarse land/water silhouette is enough; this is a background, not a map.
 
-**Coast:** OSM land polygons — <https://osmdata.openstreetmap.de/data/land-polygons.html>. Prebuilt,
-maintained, split into tiles, and we are already committed to ODbL, so it adds no new licensing
-question. The official alternative is 国土数値情報 **C23 海岸線**
-(<https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-C23.html>), which is authoritative but was
-last refreshed around 2006 — fine for a silhouette, though it predates some Tokyo Bay landfill.
+**Coast:** we use 国土数値情報 **C23 海岸線**
+(<https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-C23.html>) — a few MB per prefecture, and
+already in the KSJ fetcher. The 2006 vintage predates some Tokyo Bay landfill but is fine for a
+simplified silhouette. The alternative, OSM land polygons
+(<https://osmdata.openstreetmap.de/data/land-polygons.html>), is better maintained but is a
+single ~700 MB global download for a background layer, which is not a good trade here. Revisit
+if the coastline ever reads as visibly wrong.
 
 **Rivers and lakes:** 国土数値情報 **W05 河川** and **W09 湖沼**. The Sumida, Arakawa and Tama
 rivers do real work in making Tokyo legible from above; without them the landmass is a blob.

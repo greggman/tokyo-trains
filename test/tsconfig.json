@@ -1,0 +1,26 @@
+// Tests run under Node but exercise browser-targeted modules from src/, so this
+// is the one place that legitimately sees both libs.
+{
+  "extends": "../node_modules/gts/tsconfig-google.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "nodenext",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node", "@webgpu/types"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "rootDir": ".."
+  },
+  // Deliberately does NOT glob ../tools: this config has the DOM lib, and pulling
+  // tools/ in here would typecheck Node stream code against DOM types. Modules the
+  // tests import directly are still checked transitively.
+  "include": ["**/*.ts", "../src/**/*.ts"],
+  "exclude": ["../node_modules"]
+}
