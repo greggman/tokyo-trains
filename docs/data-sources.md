@@ -1,0 +1,420 @@
+# Data Sources
+
+Everything here is open data. Nothing is scraped. Links and license notes were checked in
+August 2026 — **re-verify licenses at registration time**, they have changed before.
+
+---
+
+## 0. The unit of data is a *complex*, not a station
+
+See [PLAN.md](../PLAN.md) §2.1 for the full argument. Operationally: the Shinjuku complex spans
+ten operators' stations plus the malls and passages joining them, and **no single query against
+any one source returns it**. Every fetch below is scoped by the complex bbox — roughly
+Seibu-Shinjuku in the north-east to Busta in the south to the Tocho passage in the west, about
+1.4 × 1.2 km — not by a station node.
+
+`data/curated/complexes.json` is the authority that ties it together: it lists sub-areas and
+maps the complex to every ODPT station ID inside it. Note that one operator can own two
+differently-named stations in the same complex (Toei Oedo 新宿 E-27 and 新宿西口 E-01), and that
+a station name is not unique across operators. Never key anything on a station *name*.
+
+### 0.1 Complex boundaries are walkable connectivity, not proximity
+
+**西新宿 (Nishi-Shinjuku, Marunouchi M-07) and 都庁前 (Tochomae, Oedo E-28) are *not*
+underground-connected to the Shinjuku complex. They are connected to each other.** They
+therefore form their own separate, smaller complex — despite Tochomae sitting only ~700 m from
+Shinjuku on a line that also serves it.
+
+This is the cleanest illustration of why the model is what it is:
+
+- **Name proximity is not connectivity.** "Nishi-Shinjuku" is not part of Shinjuku.
+- **Geographic proximity is not connectivity.** Tochomae is closer to Shinjuku than
+  Shinjuku-sanchome is, yet sanchome is *in* the complex and Tochomae is not.
+- **Same-line is not connectivity.** The Oedo Line passes through Shinjuku 西口 E-01, Shinjuku
+  E-27 *and* Tochomae E-28; two are in the complex and one is not.
+
+So complex membership can only be established by checking **walkable underground/indoor paths**,
+one connection at a time, by hand, into `complexes.json`. There is no query that derives it. Any
+build-time check that infers membership from distance or name will get this exact case wrong,
+which makes Nishi-Shinjuku/Tochomae a good permanent regression test.
+
+## 1. Overview
+
+| Layer | Source | Format | Role | Key? |
+| --- | --- | --- | --- | --- |
+| Timetables, stations, lines, realtime | ODPT | JSON-LD over REST | Train motion, station identity | **Toei: no key (§2.0).** Others: approved account |
+| Platform boxes, tracks, stairs, gates | OpenStreetMap (Overpass) | OSM JSON | Geometry generator input | no |
+| **Underground malls and passages**, buildings, terrain | PLATEAU 3D都市モデル | CityGML / 3D Tiles | **Primary** source for the connective tissue + depth calibration | no |
+| Nationwide rail geometry | 国土数値情報 N02 | GeoJSON / Shapefile | Inter-station track + **every line in the network view** | no |
+| Coast, rivers, lakes | OSM land polygons + 国土数値情報 C23/W05/W09 | Shapefile | Land/water backdrop at full zoom-out (§5.5) | no |
+| Holidays | 内閣府 syukujitsu.csv | CSV | Calendar selection | no |
+
+---
+
+## 2. ODPT — 公共交通オープンデータセンター
+
+The operational core of the project. Run by the Association for Open Data of Public
+Transportation; successor to the old Tokyo Metro open data API (retired March 2022) and to the
+Tokyo Public Transportation Open Data Challenge.
+
+- Overview: <https://www.odpt.org/overview/>
+- Developer site / registration: <https://developer.odpt.org/>
+- Data catalog (CKAN): <https://ckan.odpt.org/>
+- Challenge site: <https://tokyochallenge.odpt.org/>
+
+**Registration is free** but approval is not instant. You get an API key (`acl:consumerKey`)
+used as a query parameter. Data is served as JSON-LD; `@context` is
+`http://vocab.odpt.org/context_odpt.jsonld`.
+
+### 2.0 The public, key-free endpoint — use this now
+
+**`https://api-public.odpt.org/api/v4/` requires no key and no approved account.** It serves the
+CC BY 4.0 subset, which today means **Toei (東京都交通局) only** — but Toei is not a consolation
+prize for this project, because it operates *both* the Oedo Line and the Shinjuku Line, and
+therefore three of the Shinjuku complex's platform sets including both Oedo stations.
+
+Verified working (August 2026), all without a key:
+
+| Endpoint | Result |
+| --- | --- |
+| `odpt:Operator` | 1 — `odpt.Operator:Toei` |
+| `odpt:Railway` | 6 — Asakusa, Mita, Shinjuku, Oedo, Arakawa, Nippori-Toneri |
+| `odpt:Station` | 149, each with `geo:lat` / `geo:long` / `odpt:stationCode` |
+| `odpt:TrainTimetable` | capped at **1000** per request — filter to page around it |
+| `odpt:TrainTimetable?odpt:railway=odpt.Railway:Toei.Oedo` | 839 |
+| `odpt:StationTimetable` | 634 |
+| `odpt:Train` | ~95 **live in-service trains right now** |
+| `odpt:Calendar` / `RailDirection` / `TrainType` / `TrainInformation` | 104 / 12 / 8 / 6 |
+
+**The 1000-item cap is escaped by filtering**, not by an offset parameter: query per
+`odpt:railway`, and per `odpt:calendar` if a single railway ever exceeds 1000.
+
+Confirmed Shinjuku-area station IDs — note these are the real ones, not guesses:
+
+| ID | Title | Code | lat, lon |
+| --- | --- | --- | --- |
+| `odpt.Station:Toei.Oedo.Shinjuku` | 新宿 | E-27 | 35.688462, 139.699019 |
+| `odpt.Station:Toei.Oedo.ShinjukuNishiguchi` | 新宿西口 | E-01 | 35.693367, 139.699121 |
+| `odpt.Station:Toei.Shinjuku.Shinjuku` | 新宿 | S-01 | 35.688433, 139.698418 |
+| `odpt.Station:Toei.Shinjuku.ShinjukuSanchome` | 新宿三丁目 | S-02 | 35.691016, 139.706794 |
+| `odpt.Station:Toei.Oedo.Tochomae` | 都庁前 | E-28 | 35.690607, 139.692677 |
+
+The 540 m gap between E-27 and E-01 is a good sanity check on the two-Oedo-stations claim.
+
+A real `odpt:TrainTimetable` record, for reference (Oedo, Saturday/holiday):
+
+```jsonc
+{
+  "owl:sameAs": "odpt.TrainTimetable:Toei.Oedo.504A.SaturdayHoliday",
+  "odpt:train": "odpt.Train:Toei.Oedo.504A",
+  "odpt:railway": "odpt.Railway:Toei.Oedo",
+  "odpt:calendar": "odpt.Calendar:SaturdayHoliday",
+  "odpt:trainType": "odpt.TrainType:Toei.Local",
+  "odpt:trainNumber": "504A",
+  "odpt:railDirection": "odpt.RailDirection:InnerLoop",
+  "odpt:originStation":      ["odpt.Station:Toei.Oedo.ShinOkachimachi"],
+  "odpt:destinationStation": ["odpt.Station:Toei.Oedo.Tochomae"],
+  "odpt:trainTimetableObject": [
+    { "odpt:departureTime": "05:00",
+      "odpt:departureStation": "odpt.Station:Toei.Oedo.ShinOkachimachi" }
+  ]
+}
+```
+
+Two things that sample confirms, both already flagged as gotchas below: **`arrivalTime` is
+absent** (departure only), and the Oedo Line uses `InnerLoop`/`OuterLoop` rail directions rather
+than a simple up/down pair.
+
+**What is *not* on the public endpoint:** `odpt:Railway` carries no `ug:region` geometry, so
+track centrelines must come from OSM and N02 regardless of key status. `odpt:Railway` *does*
+carry `odpt:color`, which is exactly what the network view needs for line colours.
+
+### 2.1 Classes we need
+
+| Class | What it gives us |
+| --- | --- |
+| `odpt:Railway` | Line identity, `odpt:stationOrder[]` (`odpt:station` + `odpt:index`), sometimes `ug:region` GeoJSON LineString for the route |
+| `odpt:Station` | Station identity, `dc:title` / `odpt:stationTitle` (ja + en), `geo:lat`/`geo:long`, `odpt:connectingRailway` (transfer graph!) |
+| `odpt:TrainTimetable` | **The one that matters.** Per-train: `odpt:railway`, `odpt:calendar`, `odpt:trainNumber`, `odpt:trainType`, `odpt:railDirection`, and `odpt:trainTimetableObject[]` of `{odpt:index, odpt:departureStation, odpt:departureTime, odpt:arrivalStation, odpt:arrivalTime}` |
+| `odpt:StationTimetable` | Per-station board view; useful for cross-checking and for operators that publish this but not TrainTimetable |
+| `odpt:Calendar` | `odpt.Calendar:Weekday`, `odpt.Calendar:SaturdayHoliday`, plus operator-specific ones |
+| `odpt:RailDirection` | Inbound/outbound → which of the paired tracks a train occupies |
+| `odpt:TrainType` | Local / rapid / express — drives color and stopping pattern |
+| `odpt:Train` | **Realtime** in-service train positions (`odpt:fromStation`, `odpt:toStation`, `odpt:delay`) — M4 |
+| `odpt:TrainInformation` | Service disruption text — M4, nice-to-have |
+
+### 2.2 Gotchas
+
+- **`arrivalTime` is often absent.** Many operators publish departure only. The generator must
+  synthesize an arrival by subtracting a per-station-type dwell (20–60 s) from the departure.
+- **Times past midnight.** Service days run past 24:00. Store everything as *seconds since
+  service-day start (03:00 local)* and normalize on ingest.
+- **`trainTimetableObject` entries can lack a station** at terminal/depot ends.
+- **Calendar → date mapping is ours to do.** `SaturdayHoliday` needs the Japanese public
+  holiday list; a Wednesday holiday uses the Saturday timetable.
+- **Not every operator publishes every class.** Check coverage per operator before assuming.
+
+### 2.3 Licensing — resolve before building
+
+The catalog shows several distinct licenses in use:
+
+- 公共交通オープンデータ基本ライセンス (Public Transportation Open Data **Basic License**)
+- CC BY 4.0
+- CC0 1.0
+- 公共交通オープンデータチャレンジ限定ライセンス (**Challenge-limited License**) ← the problem one
+
+The Challenge-limited license restricts use to the challenge context and restricts
+redistribution. **JR East data has historically fallen under it, and Odakyu currently exposes
+Challenge-limited resources too** (e.g. passenger survey data marked "Challenge 2026 limited").
+With ten operators in one complex, expect a patchwork rather than a single answer.
+
+> **Action:** at registration, fill in this table with the exact license *per operator per
+> class*. Do not assume an operator's timetables share the license of its station data.
+
+| Operator | Station | TrainTimetable | StationTimetable | Realtime | License |
+| --- | --- | --- | --- | --- | --- |
+| **Toei (東京都交通局)** | ✅ | ✅ | ✅ | ✅ | **CC BY 4.0 — confirmed, key-free (§2.0)** |
+| JR East | ? | ? | ? | ? | ? |
+| Tokyo Metro | ? | ? | ? | ? | ? |
+| Odakyu | ? | ? | ? | ? | ? (Challenge-limited resources seen) |
+| Keio | ? | ? | ? | ? | ? |
+| Seibu | ? | ? | ? | ? | ? |
+
+The complex framing is what de-risks this. Losing JR would once have killed the milestone;
+now it costs one of ten operators. Tokyo Metro (Marunouchi, Fukutoshin) plus Toei (Shinjuku
+Line, Oedo ×2) alone are under the Basic License and supply six platform sets. Structure the
+pipeline so each operator is an independently attachable layer.
+
+Attribution string required on-screen either way.
+
+### 2.4 Through-running and terminals
+
+Two schedule behaviours this complex forces us to handle from the start, both of which break a
+naive "a train belongs to one railway" model:
+
+- **Terminals.** Odakyu and Keio terminate at Shinjuku. Trains arrive, sit, reverse direction,
+  and depart as a different train number. The visual (a train easing in, stopping, and leaving
+  the way it came) matters a lot here — it's most of what you see on those platforms.
+- **Through-running.** Keio New Line trains continue onto the Toei Shinjuku Line, changing
+  operator mid-journey. `odpt:TrainTimetable` is per-railway, so a through service appears as
+  two records that must be stitched — match on `odpt:previousTrainTimetable` /
+  `odpt:nextTrainTimetable` where published, otherwise on train number and time continuity at
+  the boundary station.
+
+---
+
+## 3. OpenStreetMap — platform boxes, tracks and vertical circulation
+
+The only source with per-operator platform and track detail. Weakest exactly where PLATEAU is
+strongest (the malls), so the two are complementary rather than redundant.
+
+- Overpass API: <https://overpass-api.de/api/interpreter>
+- Japan rail tagging conventions: <https://wiki.openstreetmap.org/wiki/OpenRailwayMap/Tagging_in_Japan>
+- Indoor mapping: <https://wiki.openstreetmap.org/wiki/Indoor_Mapping>
+- Platforms: <https://wiki.openstreetmap.org/wiki/Tag:railway=platform>
+
+### 3.1 What we extract
+
+| Tag | Becomes |
+| --- | --- |
+| `railway=platform` (area) | Platform slab, extruded to slab thickness at `level` height |
+| `railway=rail` / `subway` + `layer`/`level` | Track centerline polyline |
+| `highway=footway` + `indoor=yes` / `tunnel=yes` | Passage tube (extruded along the way, profile from `width`) |
+| `highway=steps`, `highway=elevator`, `conveying=*` | Ramp / shaft connecting two levels |
+| `indoor=room|corridor|area` + `level` | Concourse floor plate |
+| `railway=subway_entrance`, `entrance=*` | Surface portal marker + passage endpoint |
+| `level=*` / `layer=*` | Vertical index → metres via `levels.json` |
+
+### 3.2 Gotchas
+
+- Indoor coverage is **uneven across the complex** — it varies operator by operator, so audit it
+  per sub-area rather than forming one impression of "Shinjuku". Plan for a hand-authored patch
+  overlay (`data/curated/patches/<complex>.json`) merged on top of OSM.
+- **`level` is only locally consistent.** Different operators' boxes were surveyed by different
+  mappers against different reference floors; `level=-2` in the Odakyu box and `level=-2` under
+  Metro Promenade are not the same elevation. Resolve levels per sub-area via `levels.json`,
+  never globally.
+- `level` may be a range (`level=-2;-1`) or fractional (`level=0.5` for mezzanines). Parse both.
+- Ways are 2D. All height comes from us.
+- Watch for the two Oedo stations and the Keio New Line / Toei Shinjuku Line adjacency — these
+  are the places where OSM's own naming is genuinely ambiguous and where a
+  match-station-by-name shortcut will silently produce wrong geometry.
+
+### 3.3 License — ODbL, share-alike
+
+This is the one to think about carefully.
+
+- **Rendered images / video are "Produced Work"** — attribution required, no share-alike.
+- **Our generated `.stn` geometry bundles are a Derived Database** — if distributed, ODbL
+  applies to them.
+
+Practical stance: keep OSM-derived chunks separable inside the bundle format (they already are,
+being per-level chunks), tag their provenance in the manifest, and publish those chunks under
+ODbL with the required attribution. Revisit if the project ever needs a different license.
+
+Attribution: `© OpenStreetMap contributors`.
+
+---
+
+## 4. PLATEAU — 3D都市モデル
+
+MLIT's national 3D city model. Free for any use including commercial.
+
+- Portal: <https://www.mlit.go.jp/plateau/>
+- Open data index: <https://www.mlit.go.jp/plateau/open-data/>
+- Shinjuku Ward 2023: <https://www.geospatial.jp/ckan/dataset/plateau-13104-shinjuku-ku-2023>
+- Tokyo 23 wards CityGML: <https://www.geospatial.jp/ckan/dataset/plateau-tokyo23ku>
+
+### 4.1 What's in it for us
+
+- **Underground mall model / 地下街モデル (LOD1, and LOD4 in the navigation use cases)** — this
+  is a **primary geometry source**, not scenery. Subnade, Metro Promenade, 京王モール, 小田急
+  エース and the 西口地下広場 are the corridors that make Shinjuku one connected volume instead
+  of ten adjacent stations. Without them there is no complex to render. Ships in both CityGML
+  and 3D Tiles.
+- **Buildings** (LOD1/LOD2) — the surrounding city, drawn as faint wireframe context so the
+  complex reads as *under* something.
+- **Terrain** (LOD1) — ground surface, the x-ray "waterline".
+- **City furniture, roads** — optional.
+
+Relevant use cases that produced underground/indoor data worth mining:
+
+- <https://www.mlit.go.jp/plateau/use-case/uc23-05/> — underground mall navigation
+- <https://www.mlit.go.jp/plateau/use-case/uc24-13/> — same, v2.0
+- <https://www.mlit.go.jp/plateau/use-case/bz25-05/> — combined above/below-ground pedestrian nav
+
+### 4.2 Gotchas
+
+- CityGML is GML/XML and verbose. We parse only what we need (`gml:posList` on
+  `bldg:Building`, `dem:ReliefFeature`, underground features) with a streaming XML reader in
+  `tools/`. Do **not** attempt a general CityGML importer.
+- Latest releases dropped FBX; conversion goes through PLATEAU SDK / PLATEAU GIS Converter if
+  a mesh format is ever needed. We don't need it — we read CityGML directly offline.
+- Coordinates are JGD2011 lat/lon + orthometric height. Convert to our ENU frame; height datum
+  differences vs. OSM-derived depths are a real source of misalignment — calibrate once,
+  document the offset.
+- **The malls and the station boxes interpenetrate.** PLATEAU models the commercial underground;
+  OSM models the operators' boxes; the two overlap and abut in ways neither dataset describes.
+  Reconciling those seams is real, hand-reviewed work in M1 — budget for it, and treat leftover
+  interpenetration as a data bug rather than something to hide with transparency.
+
+---
+
+## 5. 国土数値情報 N02 — 鉄道データ (MLIT)
+
+Nationwide rail line and station geometry. Not detailed enough for station interiors, but the
+right source for **inter-station track centerlines** (so trains can run *between* stations, not
+just within one) and for bootstrapping other cities later.
+
+- Dataset: <https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-v3_0.html>
+- Download site: <https://nlftp.mlit.go.jp/ksj/>
+
+Contents: `N02-RailroadSection` (line polylines with operator + line name) and station features
+where **the station is a LineString along the platform**, which is convenient — it gives us a
+stop point and a platform axis in one go. Available as Shapefile / GML / GeoJSON.
+
+2D only. Attribution required.
+
+---
+
+## 5.5 Land and water — the network-view backdrop
+
+At full zoom-out the rail network needs a ground to sit on, or it reads as lines floating in
+void. A coarse land/water silhouette is enough; this is a background, not a map.
+
+**Coast:** OSM land polygons — <https://osmdata.openstreetmap.de/data/land-polygons.html>. Prebuilt,
+maintained, split into tiles, and we are already committed to ODbL, so it adds no new licensing
+question. The official alternative is 国土数値情報 **C23 海岸線**
+(<https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-C23.html>), which is authoritative but was
+last refreshed around 2006 — fine for a silhouette, though it predates some Tokyo Bay landfill.
+
+**Rivers and lakes:** 国土数値情報 **W05 河川** and **W09 湖沼**. The Sumida, Arakawa and Tama
+rivers do real work in making Tokyo legible from above; without them the landmass is a blob.
+
+Simplify hard in the pipeline — Douglas-Peucker down to a few thousand vertices for the whole
+Kanto view. Bake to a single static chunk; none of this ever streams or changes.
+
+## 5.6 Network-scale rail geometry
+
+The zoomed-out view wants **every** line, not just the ones we have complexes for. N02 (§5)
+covers all of Japan with no key and no approval, so this is available immediately. Colour lines
+from `odpt:Railway`'s `odpt:color` where we have the operator, and fall back to an operator
+default elsewhere.
+
+Match N02 line records to ODPT railways by operator + line name, with a hand-maintained
+override table for the mismatches — this join is fuzzy and will need eyes on it.
+
+## 5.7 Synthetic fixtures
+
+`tools/make-fixture.ts` generates **ODPT-shaped JSON-LD** for a fake operator, byte-compatible
+with §2's classes, so the ingest path is identical and swapping in real data is a directory
+change. Now that §2.0 gives us real Toei records, model the fixture directly on them rather
+than inventing a shape.
+
+Three jobs it does, all of which persist after the real key arrives:
+
+1. **Stand in for operators we cannot license.** If JR East stays Challenge-limited, a synthetic
+   JR keeps the Shinjuku complex visually complete and clearly marked as fabricated.
+2. **Deterministic tests and golden screenshots.** Real timetables get reissued; fixtures don't.
+3. **Exercise cases real data is thin on** — a terminal reversal, a through-run across
+   operators, a delayed train.
+
+Generate against **real geometry** (N02 line shapes, real station coordinates) with **synthetic
+times** (e.g. a train every 3 minutes, plausible run and dwell durations). That way only the
+schedule is invented and the picture is nearly right.
+
+**Every synthetic record must be visibly marked** — prefix IDs with `odpt.Operator:FIXTURE-`,
+and have the UI badge fabricated lines. This viewer will look authoritative; nothing invented
+should ever be mistaken for published data.
+
+## 6. Japanese public holidays
+
+Needed to pick `Weekday` vs `SaturdayHoliday`.
+
+- 内閣府 (Cabinet Office) `syukujitsu.csv`: <https://www8.cao.go.jp/chosei/shukujitsu/syukujitsu.csv>
+
+Vendor this into the repo as a small generated TS table; it changes about once a year. Note the
+CSV is Shift-JIS.
+
+---
+
+## 7. Local data layout
+
+```
+data/
+  raw/                    # gitignored — fetched, reproducible
+    odpt/<operator>/<class>.json
+    osm/<complex>.json
+    plateau/…
+    n02/…
+  curated/                # hand-authored, reviewed, committed
+    complexes.json        # THE SPINE: complexes → sub-areas → ODPT station IDs → connections
+    levels.json           # (complex, sub-area) → metres, WITH SOURCE CITATIONS
+    patches/<complex>.json  # geometry fixes where OSM/PLATEAU are wrong or missing
+    aliases.json          # name synonyms for search (kana/romaji/EN), per complex and station
+```
+
+`complexes.json` sketch:
+
+```jsonc
+{
+  "id": "shinjuku",
+  "title": { "ja": "新宿駅", "en": "Shinjuku Station" },
+  "subAreas": [
+    { "id": "jr",         "operator": "odpt.Operator:JR-East",
+      "stations": ["odpt.Station:JR-East.Yamanote.Shinjuku", "…"] },
+    { "id": "toei-oedo",  "operator": "odpt.Operator:Toei",
+      "stations": ["odpt.Station:Toei.Oedo.Shinjuku"] },
+    { "id": "toei-oedo-nishiguchi", "operator": "odpt.Operator:Toei",
+      "stations": ["odpt.Station:Toei.Oedo.ShinjukuNishiguchi"] },   // same operator, second station
+    { "id": "subnade",    "kind": "mall", "operator": null },
+    { "id": "metro-promenade", "kind": "passage", "operator": null }
+  ],
+  "connections": [
+    { "from": "subnade", "to": "seibu-shinjuku", "kind": "underground" },
+    { "from": "metro-promenade", "to": "shinjuku-sanchome", "kind": "underground" }
+  ]
+}
+```
+
+`levels.json` entries carry a `source` field. A depth without a citation is a bug.

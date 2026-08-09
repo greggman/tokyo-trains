@@ -1,0 +1,410 @@
+# Architecture
+
+---
+
+## 1. Repo layout
+
+```
+src/
+  main.ts                 # bootstrap, frame loop
+  core/
+    math/                 # vec2/3/4, mat4, quat, doubles on CPU. No deps.
+    geo.ts                # WGS84 -> ENU, world origin, camera-relative helpers
+    time.ts               # service-day clock, calendar selection, holidays
+    events.ts             # tiny typed emitter
+  rhi/                    # render hardware interface
+    types.ts              # Device/Buffer/Texture/Pipeline/Pass descriptors (WebGPU-shaped)
+    webgpu/               # primary backend
+    webgl2/               # reduced-scope fallback
+  render/
+    renderer.ts           # pass orchestration
+    passes/               # opaque, oit-accum, lines, composite, id-buffer, overlay
+    shaders/              # .wgsl + .glsl, inlined at build time by an esbuild plugin
+    materials.ts
+    lines.ts              # instanced screen-space-thickness line expansion
+    text.ts               # SDF atlas + screen-space labels
+  scene/
+    complex.ts            # complex -> sub-areas -> elevation bands; the scene's organizing model
+    scene.ts              # nodes, grouping, culling
+    camera.ts             # orbit camera + critically damped spring
+    controls/             # desktop pointer, touch gestures
+    picking.ts
+  assets/
+    manifest.ts           # region/complex/sub-area/chunk manifest types
+    basemap.ts            # land/water + all-lines network chunk (static, never streams)
+    stn.ts                # .stn container reader
+    streamer.ts           # priority queue, budget, eviction
+    cache.ts              # IndexedDB, content-hash keyed
+    worker/decode.ts
+  transit/
+    track.ts              # polyline + arc-length LUT + stop points
+    timetable.ts          # compact binary timetable reader + indexes
+    trains.ts             # pose(trainId, t) -> car transforms
+    realtime.ts           # M5: odpt:Train blending
+  ui/
+    app.ts                # DOM overlay (plain DOM, no framework)
+    clock.ts  search.ts  complexBrowser.ts  bandList.ts  inspector.ts
+
+tools/                    # Node-side, offline
+  fetch-odpt.ts  fetch-osm.ts  fetch-plateau.ts  fetch-n02.ts  fetch-basemap.ts
+  make-fixture.ts         # ODPT-shaped synthetic data for unlicensed operators + tests
+  build-basemap.ts        # coast/rivers/lakes + all N02 lines -> static network chunk
+  build-complex.ts        # OSM + PLATEAU 地下街 + patches -> .stn bundle for one complex
+  build-tracks.ts         # OSM/N02 -> track graph + stop points
+  build-timetable.ts      # ODPT -> compact binary timetables
+  build-manifest.ts
+  lib/                    # citygml.ts, overpass.ts, extrude.ts, quantize.ts
+
+data/                     # see docs/data-sources.md §7
+public/assets/            # generated output, served
+test/                     # unit tests + screenshot goldens
+```
+
+---
+
+## 2. Coordinates and precision
+
+- **World frame:** ENU metres about origin `35.6896 N, 139.7006 E` (Shinjuku Station).
+- **Render frame:** Y-up right-handed — `x = East, y = Up, z = South` (i.e. `z = -North`).
+- **CPU** keeps positions as `Float64Array`. **GPU** receives camera-relative `Float32Array`:
+  every frame, node world transforms are rebased by subtracting the camera's double-precision
+  position before conversion. At 40 km this is the difference between visible jitter and none.
+- Vertex positions inside a chunk are quantized to `u16` in a per-chunk AABB and dequantized in
+  the vertex shader. Halves memory and bandwidth; 16 bits over a 200 m chunk is 3 mm.
+- The network tier stretches the world far past Tokyo — N02 covers all of Japan, ~1500 km end to
+  end. Camera-relative rendering already handles that, and per-chunk quantization keeps precision
+  local: a coarse basemap chunk spanning 50 km still resolves to under a metre in `u16`, which is
+  far below a pixel at that zoom. Nothing special is needed, but don't "optimize" the basemap
+  into one giant chunk — the per-chunk AABB is what keeps it accurate.
+
+---
+
+## 3. The x-ray renderer
+
+The whole look lives in how transparency is resolved. A complex is hundreds of nested shells
+across a dozen interlocking sub-areas, so sorting is hopeless — we need order independence.
+
+### 3.0 Zoom tiers
+
+One world, one camera, three representations cross-faded by camera distance (PLAN.md §2.4).
+`tierBlend = smoothstep(farD, nearD, cameraDist)` is computed once per frame on the CPU and fed
+to every pass as a uniform; no pass ever branches on a hard threshold.
+
+| | Network (> ~8 km) | District (~8 km – 400 m) | Complex (< ~400 m) |
+| --- | --- | --- | --- |
+| Backdrop | land/water fill | fading out | off |
+| Rail lines | all, full opacity | fading out | off (real track geometry instead) |
+| Complexes | dot markers | far proxy hull + silhouette | full x-ray interior |
+| Trains | instanced dots | short capsules | full multi-car |
+
+Everything is in the same ENU metres, so this is purely a shading and instancing decision — no
+separate projection, no separate scene. The network tier is nearly free: one static backdrop
+chunk, one big line buffer, one instanced dot draw.
+
+**Network-tier specifics**
+
+- **Lines** reuse `lines.ts` — the same instanced screen-space-thickness quad expansion written
+  for x-ray crease edges. Widths are in pixels, so lines stay legible at any zoom. Colour comes
+  from `odpt:color` where we have the operator, else an operator default. Line geometry is N02,
+  simplified per zoom level.
+- **Trains** are one instanced draw of camera-facing quads; instance data is `(position, colour,
+  size)` rewritten each frame from `pose()`. Even a few thousand trains is trivial.
+- **Coverage honesty.** Lines whose timetables we don't hold are drawn dimmed and desaturated,
+  and the legend says so. An empty line must never be mistakable for a line with no service.
+- **Camera** relaxes its pitch clamp toward top-down as the tier blends out, but it is the same
+  orbit camera with the same spring (§7).
+
+### 3.1 Pass sequence
+
+1. **Depth prepass (opaque only)** — terrain, ground plane, and any "focused" object. Gives us a
+   depth bound for everything after.
+2. **OIT accumulation** — all structural shells. Weighted-blended OIT (McGuire/Bavoil): two
+   attachments, `accum: rgba16float` (premultiplied colour × weight) and `revealage: r16float`
+   (product of `1-α`). Depth test against the prepass, **depth write off**, blend
+   `ONE, ONE` for accum and `ZERO, ONE_MINUS_SRC_ALPHA` for revealage. No sorting, single pass.
+3. **Line pass** — crease and boundary edges, extracted offline, drawn additively into the same
+   accum target. Instanced quads expanded to screen-space thickness in the vertex shader (no
+   geometry shaders anywhere). **This is what makes the image legible** — surfaces alone read as
+   fog, edges read as architecture.
+4. **Trains** — near-opaque, emissive, depth-tested against the prepass but drawn into accum so
+   they glow through structure.
+5. **Composite** — resolve `accum / revealage`, apply depth fog, level-dim, tone map, vignette.
+6. **Overlay** — SDF labels, screen-space UI hooks.
+7. **ID buffer** (on demand, not every frame) — `r32uint` render of node IDs for picking.
+
+MSAA 4× where available; lines benefit more than surfaces.
+
+### 3.2 The x-ray material
+
+```
+alpha = baseAlpha * mix(1.0, pow(1.0 - abs(dot(N, V)), fresnelPower), fresnelAmount)
+```
+
+Grazing surfaces light up, face-on surfaces nearly vanish. That single term is 80% of the
+x-ray look. Add:
+
+- **Depth fog** toward the camera-far end so deep levels recede.
+- **Emphasis uniforms, on two independent axes** — the selected thing keeps full alpha, the rest
+  drop to ~0.25. The two axes are **sub-area** (show me only Odakyu, or only Subnade) and
+  **elevation band** (show me everything between −12 m and −8 m across the whole complex).
+  Because level indices are not comparable across operators (§2.1 of PLAN.md), the band axis is
+  defined in **metres**, not level numbers. At Shinjuku's density this is the primary
+  readability tool and arguably the primary *navigation* tool.
+- **Per-operator tint plus per-category value** — hue identifies the operator (JR, Odakyu, Keio,
+  Metro, Toei, Seibu, or "shared/mall" for the passages); lightness identifies the category
+  (platform / concourse / passage / tunnel / shaft). This way the eye can answer "whose is
+  this?" and "what is this?" independently. Trains break the palette deliberately.
+
+### 3.3 WebGL2 fallback deltas
+
+No compute; `rgba16float` MRT requires `EXT_color_buffer_float` (widely available); no
+`r32uint` picking without an extra pass (encode IDs into RGBA8 instead). Instancing is core in
+WebGL2, so lines and trains work unchanged. Everything else maps 1:1 because the RHI is
+WebGPU-shaped.
+
+---
+
+## 4. The `.stn` asset container
+
+GLB-like, deliberately trivial to parse.
+
+```
+magic   "STN1"                       u32
+version                              u32
+jsonLen                              u32
+json    <manifest, UTF-8>            jsonLen bytes, padded to 4
+chunks  <raw binary, back to back>
+```
+
+Manifest sketch:
+
+```jsonc
+{
+  "id": "shinjuku",                    // a COMPLEX, not a station
+  "origin": [35.6896, 139.7006],       // ENU origin this bundle is relative to
+  "bounds": [minX, minY, minZ, maxX, maxY, maxZ],
+  "subAreas": [
+    { "id": "toei-oedo", "operator": "odpt.Operator:Toei",
+      "stations": ["odpt.Station:Toei.Oedo.Shinjuku"],
+      "provenance": ["osm"],           // per-sub-area, for ODbL separability
+      "bands": [ { "minM": -38.5, "maxM": -33.0, "label": "Oedo platform", "chunks": [0, 1] } ] },
+    { "id": "subnade", "kind": "mall", "operator": null,
+      "provenance": ["plateau"],
+      "bands": [ { "minM": -7.0, "maxM": -3.5, "label": "Subnade", "chunks": [14] } ] }
+  ],
+  "chunks": [
+    {
+      "kind": "mesh",                  // mesh | lines | proxy
+      "subArea": "toei-oedo",
+      "category": "platform",
+      "lod": 0,
+      "aabb": [...],                   // for u16 dequantization AND culling
+      "attrs": { "pos": {"off":0,"len":..,"fmt":"u16x3"},
+                 "nrm": {"off":..,"len":..,"fmt":"snorm8x4"} },
+      "index":  {"off":..,"len":..,"fmt":"u16"},
+      "nodeId": 12                     // picking
+    }
+  ],
+  "stopPoints": [ { "odptStation": "odpt.Station:Toei.Oedo.Shinjuku",
+                    "track": 3, "s": 412.7, "direction": "odpt.RailDirection:Eastbound" } ],
+  "tracks": [ { "id": 3, "chunk": 7, "lengthM": 980.2 } ],
+  "links":  [ { "toComplex": "ikebukuro", "kind": "rail" } ]
+}
+```
+
+Three things this shape buys us:
+
+- **Sub-area is the first-class grouping**, so the streamer can fetch one operator's box without
+  the rest — necessary, because Shinjuku does not fit in a single eager load.
+- **Elevation bands are metres, not level indices**, since level numbering is not comparable
+  across operators. `bands` is what the UI's level selector actually drives.
+- **Provenance is per sub-area**, which is what keeps OSM-derived (ODbL) and PLATEAU-derived
+  geometry separable inside one bundle — see [data-sources.md](data-sources.md) §3.3.
+
+Chunks are individually addressable, so the streamer can fetch one band, one sub-area, or the
+far-LOD proxy alone. Note that *passages within a complex are just sub-areas* — they are not
+separate assets. `links` only records connections **between** complexes.
+
+---
+
+## 5. Streaming
+
+Two levels of granularity, and **the inner one matters first**: Shinjuku alone is too big to
+load eagerly, so streaming *within* a complex has to work before a second complex exists.
+
+- **Manifest tree:** `region.json` → complex entries (id, bounds, centroid, proxy chunk URL) →
+  per-complex `.stn` → per-sub-area → per-band → per-chunk byte ranges (HTTP Range requests,
+  one file per complex).
+- **Priority** = f(distance to camera, whether the sub-area or band is selected, LOD need). A
+  simple max-heap re-scored on camera move; cancel in-flight requests that drop below the cut.
+  Selection is a strong term: choosing "show me only Oedo" should prefetch that sub-area at full
+  LOD immediately.
+- **Budget:** hard caps on resident GPU bytes and in-flight requests. Eviction is LRU over
+  chunks, never over the far proxy (proxies stay resident — they are tiny and prevent popping).
+- **Decode in a worker:** fetch → verify → dequantize if needed → transfer `ArrayBuffer`s back.
+  Buffer creation stays on the main thread.
+- **Cache:** IndexedDB keyed by content hash from the manifest, so a rebuild invalidates cleanly.
+
+---
+
+## 6. Trains — position as a pure function
+
+The design constraint: `pose(trainId, t)` with **no state**. Everything below serves that.
+
+### 6.1 Track model
+
+A `Track` is a polyline of ENU points plus a cumulative arc-length LUT. `at(s)` returns
+position + tangent by binary search and lerp. A `StopPoint` binds an ODPT station ID and a
+`railDirection` to an arc-length `s` on a specific track.
+
+Building tracks: OSM `railway=rail|subway` ways give in-complex geometry with correct topology;
+N02 `RailroadSection` gives the inter-station runs. Stitch by matching endpoints within a
+tolerance, then resample to uniform spacing and smooth.
+
+Bind stop points by **ODPT station ID**, never by name — a complex holds several stations
+sharing the name "Shinjuku" across operators, and one operator (Toei Oedo) holds two
+differently-named stations in it.
+
+### 6.2 Timetable → runs
+
+For each train, ingest its `trainTimetableObject[]` into:
+
+```ts
+type Run = {
+  sStart: number; sEnd: number;   // arc length on trackId
+  trackId: number;
+  tDepart: number; tArrive: number;  // seconds since service-day start
+};
+type TrainSchedule = { runs: Run[]; dwells: Dwell[]; carCount: number; typeId: number };
+```
+
+Missing `arrivalTime` → synthesize as `nextDeparture - dwell(stationClass)`.
+
+**Terminals.** Odakyu and Keio terminate at Shinjuku, so a train arrives, dwells (often several
+minutes), then departs back the way it came as a *different train number*. Model this as two
+schedules sharing a physical consist, joined by a `turnaround` record; the dwell is long and
+visible, and reversal must flip car order, not spin the train 180° about its centre.
+
+**Through-running.** Keio New Line trains continue onto the Toei Shinjuku Line, changing
+operator mid-journey. `odpt:TrainTimetable` is per-railway, so `build-timetable.ts` stitches the
+two records into one continuous `Run[]` across the boundary station — otherwise the train
+vanishes at Shinjuku and a new one appears. Stitch on
+`odpt:previousTrainTimetable`/`odpt:nextTrainTimetable` where published, else on train number
+and time continuity.
+
+### 6.3 Motion within a run
+
+Linear interpolation looks wrong — trains visibly ease. Use a **trapezoidal speed profile**
+fitted to `(distance, duration)`:
+
+given `d = sEnd - sStart` and `T = tArrive - tDepart`, pick cruise speed `v` and accel `a` such
+that `d = v*T - v²/a`. Solve for `v` with `a` clamped to a plausible 0.8–1.1 m/s²; if no
+solution exists (schedule too tight), fall back to a triangular profile and scale. Deterministic,
+closed-form, no integration — which is what makes scrubbing free.
+
+### 6.3.5 Network-tier positions
+
+At the Network tier there is no track polyline for most lines — only station coordinates and
+N02 line geometry. Same `pose()` signature, coarser track: project each station onto the N02
+polyline once at build time to get its arc length, and the run interpolation is then identical.
+The trapezoidal profile still applies; nobody can see the difference at 8 km, but reusing the
+code path means there is exactly one implementation to get right.
+
+Lines we have geometry for but no timetable simply contribute no trains — see §3.0 on making
+that visible rather than silent.
+
+### 6.4 Cars
+
+A train is `n` cars of length `L` with gap `g`. Car `i` centre sits at
+`s - (i + 0.5) * (L + g)`. Each car is placed by evaluating the track at its own arc length, so
+cars articulate around curves for free. Two bogie samples per car and a look-at between them
+gives correct yaw/pitch on grades.
+
+### 6.5 Which trains exist right now
+
+Per railway × calendar, precompute an index sorted by `firstDeparture`. Active set at time `t`
+= trains whose `[firstDeparture, lastArrival]` spans `t` — a binary search plus a short scan.
+Filter further to trains whose route touches a loaded complex. Recomputed on clock change, cheap
+enough to run every frame while scrubbing.
+
+Sizing note: at rush hour a ten-operator complex has a lot of trains resident at once, and the
+filter runs per railway. Keep the per-railway indexes separate so an operator whose data we
+cannot license simply drops out of the loop.
+
+### 6.6 Calendar
+
+`date -> odpt:Calendar`: Saturday, Sunday, or a public holiday from the 内閣府 table →
+`SaturdayHoliday`; otherwise `Weekday`. Operator-specific calendars override. The **service day
+starts at 03:00** — 00:30 on Saturday runs Friday's timetable.
+
+---
+
+## 7. Camera
+
+One camera model for desktop and mobile; the input layers differ, the motion code does not.
+
+**State:** orbit target (double-precision world position), distance, yaw, pitch, fov. Both a
+`current` and a `desired` copy.
+
+**Smoothing:** critically damped exponential, frame-rate independent:
+
+```ts
+const k = 1 - Math.exp(-lambda * dt);   // lambda ~ 8..14
+current += (desired - current) * k;
+```
+
+Applied to every scalar including `distance` and `fov`; yaw uses shortest-angle wrapping. This
+gives the same lerp for user drags, inertia, and programmatic "fly to" — the last is
+just setting `desired` and letting the spring run. No animation system, no tweens.
+
+**Desktop:** LMB drag = orbit, RMB/middle drag = pan (target moves in the camera plane, scaled
+by distance), wheel = dolly toward the cursor ray, double-click = focus.
+
+**Touch:** 1 finger = orbit, 2 fingers = pinch dolly + two-finger drag pan + twist yaw. Track
+the gesture centroid so dolly is cursor-anchored. Add release inertia on orbit only.
+
+**Constraints:** pitch clamped to avoid gimbal flip; distance clamped per loaded bounds; target
+clamped to the region AABB expanded by a margin.
+
+---
+
+## 8. UI
+
+Plain DOM overlay, no framework. A `<canvas>` plus absolutely-positioned panels.
+
+- **Clock:** now / play-pause / rate (×1, ×10, ×60, ×600) / date picker / scrubber over the
+  service day. Scrubbing calls `setTime` and nothing else — the whole scene is a function of it.
+- **Search — two-tier, because the flat model gives a bad answer here.** Typing "Shinjuku"
+  should surface *one* complex, then let you drill into its stations and platforms; returning
+  ten sibling rows all called "Shinjuku Station" is exactly the confusion the complex model
+  exists to remove. Normalized index built at load over complexes, stations and sub-areas —
+  kanji, hiragana, katakana, romaji, English, aliases (新宿 / しんじゅく / Shinjuku / SJK).
+  Normalize width (NFKC), fold kana, strip long vowels. Incremental substring + prefix scoring;
+  a linear scan over a few thousand entries per keystroke is fine.
+- **Sub-area list:** the ten operators plus the malls, each togglable — the "who owns this"
+  filter.
+- **Elevation band list:** depth-labelled bands **in metres** spanning the whole complex, not
+  per-operator level numbers (§3.2). Click to emphasize.
+- **Inspector:** on picking a train — line, type, destination, next stop, delay if realtime; on
+  picking structure — sub-area, operator, elevation, data provenance.
+
+---
+
+## 9. Testing
+
+- **Unit:** math, ENU projection, arc-length LUT, trapezoidal profile (assert continuity at run
+  boundaries and monotonic `s`), calendar selection across holidays and the 03:00 boundary,
+  `.stn` round-trip, through-run stitching across an operator boundary, terminal reversal.
+- **Golden screenshots:** headless Chrome with WebGPU enabled, adapted from
+  `~/src/webgpu-puppeteer`. Fixed camera poses × fixed timestamps → PNG diffs with a small
+  tolerance. This catches renderer regressions that unit tests never will.
+- **Data validation** in `tools/`, run over every complex at build time:
+  - every `stopPoint` resolves to a real ODPT station **ID** (not name);
+  - every ODPT station listed in `complexes.json` is claimed by exactly one sub-area, and every
+    operator in §2.1 of PLAN.md is accounted for — this is the check that catches "we quietly
+    dropped Keio New Line";
+  - the complex is **connected**: the sub-area adjacency graph is a single component, so a
+    missing passage fails the build instead of silently producing ten floating islands;
+  - no two sub-areas' geometry interpenetrates beyond a tolerance;
+  - every train's runs are monotonic in time and space;
+  - every `levels.json` entry has a source citation.
