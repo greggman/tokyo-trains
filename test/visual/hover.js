@@ -1,6 +1,5 @@
 import puppeteer from 'puppeteer';
-const browser = await puppeteer.launch({headless: true,
-  args: ['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=metal']});
+const browser = await puppeteer.launch();
 const page = await browser.newPage();
 await page.setViewport({width: 1280, height: 800});
 page.on('pageerror', e => console.log('PAGE ERROR:', e.message));

@@ -65,6 +65,8 @@ export interface TimetableManifest {
   trainCount: number;
   stopCount: number;
   trainNumbers: string[];
+  /** Display name per clustered station area, parallel to the areaXZ chunk. */
+  areaNames: string[];
   attribution: string[];
 }
 
@@ -85,6 +87,15 @@ export interface TrainPose {
   /** True while stopped at a platform. */
   dwelling: boolean;
   railway: number;
+  /**
+   * +1 when the train is running towards increasing arc, -1 towards decreasing.
+   *
+   * Route arc is a single parameterisation shared by both directions, so without
+   * this the renderer cannot tell which way a train faces: it would take the
+   * tangent along +arc for everything, drawing down-trains nose-first backwards
+   * with their carriages stretching ahead of them instead of trailing behind.
+   */
+  direction: number;
 }
 
 /** One fabricated service, expanded just enough to index into. */
@@ -101,6 +112,16 @@ interface SyntheticEntry {
   /** First virtual train index for this railway. */
   base: number;
 }
+
+/** Reused by `sampleAt` so per-car sampling allocates nothing per frame. */
+const SCRATCH: TrainPose = {
+  x: 0,
+  z: 0,
+  arc: 0,
+  dwelling: false,
+  railway: 0,
+  direction: 1,
+};
 
 export class Network {
   readonly manifest: TimetableManifest;
@@ -331,6 +352,20 @@ export class Network {
     return distance - 0.5 * a * (duration - elapsed) ** 2;
   }
 
+  /**
+   * Position on a route at an arbitrary arc length.
+   *
+   * Public so the renderer can place each carriage of a train independently:
+   * sampling per car is what makes a formation articulate through curves instead
+   * of sliding as one rigid mark.
+   */
+  sampleAt(railway: number, arc: number, out: {x: number; z: number}): void {
+    const pose = SCRATCH;
+    this.sampleRoute(railway, arc, pose);
+    out.x = pose.x;
+    out.z = pose.z;
+  }
+
   /** Position on a route by arc length, by binary search over the cumulative table. */
   private sampleRoute(railway: number, arc: number, out: TrainPose): void {
     // Railways carrying a service always have exactly one polyline; track-only
@@ -390,6 +425,19 @@ export class Network {
     }
 
     const arcHere = arcs[this.stopStation[lo]!]!;
+
+    // A stopped train still faces the way it is about to leave, or — at a
+    // terminus — the way it arrived.
+    const ahead = lo < last ? arcs[this.stopStation[lo + 1]!] : undefined;
+    const behind = lo > first ? arcs[this.stopStation[lo - 1]!] : undefined;
+    // `|| 1` matters: Math.sign(0) is 0, and a zero direction would cancel the
+    // lateral offset and put an opposing pair back on top of each other.
+    out.direction =
+      (ahead !== undefined && ahead !== arcHere
+        ? Math.sign(ahead - arcHere)
+        : behind !== undefined
+          ? Math.sign(arcHere - behind)
+          : 1) || 1;
 
     // Dwelling at a platform.
     if (t <= this.stopDepart[lo]!) {
@@ -452,6 +500,17 @@ export class Network {
     }
 
     const arcHere = arcs[station[lo]!]!;
+    const ahead = lo + 1 < arrive.length ? arcs[station[lo + 1]!] : undefined;
+    const behind = lo > 0 ? arcs[station[lo - 1]!] : undefined;
+    // `|| 1` matters: Math.sign(0) is 0, and a zero direction would cancel the
+    // lateral offset and put an opposing pair back on top of each other.
+    out.direction =
+      (ahead !== undefined && ahead !== arcHere
+        ? Math.sign(ahead - arcHere)
+        : behind !== undefined
+          ? Math.sign(arcHere - behind)
+          : 1) || 1;
+
     if (rel <= depart[lo]! || lo >= arrive.length - 1) {
       out.dwelling = true;
       this.sampleRoute(entry.railway, arcHere, out);

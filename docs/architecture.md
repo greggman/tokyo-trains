@@ -106,6 +106,77 @@ Everything is in the same ENU metres, so this is purely a shading and instancing
 separate projection, no separate scene. The network tier is nearly free: one static backdrop
 chunk, one big line buffer, one instanced dot draw.
 
+**Station areas.** Lines alone read as coloured spaghetti — you can see the connections but not
+the things being connected. `build-timetable.ts` clusters every railway's stations by proximity
+(320 m, grid-indexed so it is not quadratic over 2300 platforms) and the renderer draws each
+cluster sized by how many distinct lines meet there, growing with the *square root* of the count
+so Shibuya does not swamp the frame. Interchanges draw as rings and single-line stops as filled
+ticks: a ring reads as "place", whereas another dot would just read as another train. Warm white,
+so stations never compete with a line colour.
+
+Sanity check on the clustering: the largest areas come out as 渋谷 and 池袋 (7 lines), then
+横浜, 大宮, and 新宿 / 東京 / 大手町 / 北千住 (5). If that ordering ever changes, the radius or
+the arc sampling has broken — which is exactly what the test asserts, rather than any absolute
+count.
+
+A cluster is also a first approximation of a *complex* (PLAN.md §2.1), though real membership is
+walkable connectivity and still has to be authored by hand.
+
+**Carriages.** Past ~1.6 km a train is drawn as a chain of boxes rather than a dot, because at
+that range a 160 m formation spans several pixels and a single mark hides both its length and
+which way it faces. Each carriage is sampled at *its own* arc length, so a formation articulates
+through curves and noses into a platform instead of sliding rigidly; heading comes from a second
+sample 4 m ahead rather than from the neighbouring car, which would leave the last one pointing
+nowhere. Formation data is in `src/transit/consist.ts` and is **estimated** — neither ODPT's
+key-free subset nor N02 carries it. Getting a car count wrong changes what a train looks like,
+never where it is.
+
+The range test is per train, not per camera: near a station some trains are metres away and
+others kilometres, and they should not all switch representation together.
+
+**Left-hand running.** A route is one polyline shared by both directions, so without an offset
+an up-train and a down-train occupy the same metres and slide through each other. Each train
+shifts 1.05 car widths to the **left of its own heading** — the side Japanese railways run on —
+which separates the two directions onto their own tracks. Measured over 437 opposing pairs, the
+closest approach is 4.8 m against a 2.9 m body.
+
+The formation is **centred on the reported position**, not hung behind it: a five-car train sits
+at -2, -1, 0, +1, +2 car pitches. A timetable gives one position per train and says nothing about
+which end of the formation it describes, so the centre is the only unbiased reading — and it is
+the one that makes two trains stopped at the same platform line up body-for-body rather than
+sitting a whole train length apart.
+
+Two things had to be right for that to hold:
+
+- `TrainPose.direction` (+1/-1) is published by `poseAt`, because route arc is a single
+  parameterisation shared by both directions. Without it the renderer takes the +arc tangent for
+  everything and draws down-trains facing backwards with their carriages stretching ahead
+  instead of trailing.
+- The lateral offset is derived from a **direction-independent** tangent, then flipped by
+  `direction` — not from a heading sampled ahead of travel. Those look equivalent and are not:
+  about 0.08% of route vertices fold back on themselves (shortest-path stitching out along a
+  stub and back), and a travel-relative sample degenerates there, handing both directions the
+  same vector and cancelling the offset. Three pairs sat exactly on top of each other before
+  this was reordered.
+
+**Residual: 0.65% of opposing pairs still coincide, and no offset can fix them.** Where a route
+folds, two arc positions map to the same physical point — one carriage at arc 31949 and another
+at 31803 on 武蔵野線 are the same metre of track. Both trains are then genuinely travelling the
+*same* direction there, so "left of travel" puts them on the same side. The real geometry is two
+parallel tracks; the route models the out-and-back as one line traversed twice. Separating them
+needs the route builder to emit real double track, not a wider offset. Measured over 919
+opposing pairs: 6 coincide, closest approach elsewhere is 4.8 m against 2.9 m bodies.
+
+**Carriages are the only solid geometry, and that has a cost.** They need real depth testing,
+so the main pass carries a depth attachment — and WebGPU then requires *every* pipeline used in
+that pass to declare a matching depth-stencil state. Omitting it on the translucent pipelines is
+not a warning, it is a hard validation failure that renders nothing at all. `TRANSLUCENT_DEPTH`
+in renderer.ts is that declaration: no test, no write, ordering still by draw order.
+
+**Known gap:** carriages sit at ground level. Trains are positioned along 2D route polylines, so
+a train on the Oedo Line rides above the platform the x-ray shows 38 m down. Placing trains at
+platform level is M3, and inventing per-line depths for 147 railways would be fabricating data.
+
 **Network-tier specifics**
 
 - **Lines** reuse `lines.ts` — the same instanced screen-space-thickness quad expansion written
@@ -502,6 +573,23 @@ Plain DOM overlay, no framework. A `<canvas>` plus absolutely-positioned panels.
   picking structure — sub-area, operator, elevation, data provenance.
 
 ---
+
+## 8.5 Typed arrays and the GPU
+
+TypeScript 5.7 made typed arrays generic over their backing buffer, so a bare
+`Float32Array` now means `Float32Array<ArrayBufferLike>` — which admits `SharedArrayBuffer` and
+is therefore rejected by WebGPU's `writeBuffer`, whose parameter is `ArrayBufferView<ArrayBuffer>`.
+
+`src/assets/stn.ts` exports `F32`/`U32`/`U16`/`U8` aliases pinned to `ArrayBuffer`, and every
+type that reaches the GPU uses them. Two consequences worth remembering:
+
+- `Float32Array.from(...)` is typed `ArrayBufferLike`. Construct by length and `set()` instead —
+  `toF32`/`toU32` in `main.ts` do this.
+- Declaring the alias on the variable (`const x: F32 = new Float32Array(n)`) is enough; the
+  constructor overload for a length returns the concrete form.
+
+Casting at each call site would have worked too, and would have had to be repeated forever. One
+alias at the boundary is the same fix stated once.
 
 ## 9. Testing
 

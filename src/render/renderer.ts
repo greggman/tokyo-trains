@@ -11,10 +11,27 @@ import type {F32, U32} from '../assets/stn.ts';
 import linesWgsl from './shaders/lines.wgsl';
 import trainsWgsl from './shaders/trains.wgsl';
 import xrayWgsl from './shaders/xray.wgsl';
+import stationsWgsl from './shaders/stations.wgsl';
+import carsWgsl from './shaders/cars.wgsl';
 import compositeWgsl from './shaders/composite.wgsl';
 
 /** Matches the Camera struct: mat4 + vec2 + f32 + pad + vec3 eye + pad. */
 const CAMERA_BYTES = 16 * 4 + 4 * 4 + 4 * 4;
+
+/**
+ * Depth state for the translucent passes.
+ *
+ * The main render pass carries a depth attachment because carriages are solid,
+ * and WebGPU requires every pipeline used in a pass to match its attachment
+ * state — a pipeline without a depth-stencil state is rejected outright, which
+ * showed up as a completely blank map. These passes neither test nor write:
+ * their ordering is the draw order, deliberately.
+ */
+const TRANSLUCENT_DEPTH: GPUDepthStencilState = {
+  format: 'depth24plus',
+  depthWriteEnabled: false,
+  depthCompare: 'always',
+};
 
 /** Matches Part in xray.wgsl: vec4 colour + vec4 params. */
 const PART_BYTES = 8 * 4;
@@ -71,6 +88,17 @@ export class Renderer {
 
   /** Seconds since load, for time-varying effects like the legend pulse. */
   time = 0;
+
+  private stationPipeline?: GPURenderPipeline;
+  private stationBind?: GPUBindGroup;
+  private stationCount = 0;
+
+  private carPipeline?: GPURenderPipeline;
+  private carBind?: GPUBindGroup;
+  private carBuffer?: GPUBuffer;
+  private carCapacity = 0;
+  private carCount = 0;
+  private depthTexture?: GPUTexture;
 
   private trainPipeline!: GPURenderPipeline;
   private trainBind!: GPUBindGroup;
@@ -166,6 +194,7 @@ export class Renderer {
         ],
       },
       primitive: {topology: 'triangle-list'},
+      depthStencil: TRANSLUCENT_DEPTH,
     });
 
     const styleCount = this.max1(geometry.styleWidths.length);
@@ -229,6 +258,7 @@ export class Renderer {
         ],
       },
       primitive: {topology: 'triangle-list'},
+      depthStencil: TRANSLUCENT_DEPTH,
     });
 
     this.trainCapacity = Math.max(capacity, 1);
@@ -243,6 +273,85 @@ export class Renderer {
         {binding: 1, resource: {buffer: this.trainBuffer}},
       ],
     });
+  }
+
+  /** `data` is vec4 per station area: x, z, line count, unused. */
+  setStationAreas(data: F32): void {
+    const module = this.device.createShaderModule({code: stationsWgsl});
+    this.stationPipeline = this.device.createRenderPipeline({
+      layout: 'auto',
+      vertex: {module, entryPoint: 'vs'},
+      fragment: {
+        module,
+        entryPoint: 'fs',
+        targets: [
+          {
+            format: this.format,
+            blend: {
+              color: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'},
+              alpha: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'},
+            },
+          },
+        ],
+      },
+      primitive: {topology: 'triangle-list'},
+      depthStencil: TRANSLUCENT_DEPTH,
+    });
+    this.stationCount = data.length / 4;
+    this.stationBind = this.device.createBindGroup({
+      layout: this.stationPipeline.getBindGroupLayout(0),
+      entries: [
+        {binding: 0, resource: {buffer: this.cameraBuffer}},
+        {binding: 1, resource: {buffer: this.storage(data)}},
+      ],
+    });
+  }
+
+  initCars(capacity: number): void {
+    const module = this.device.createShaderModule({code: carsWgsl});
+    this.carPipeline = this.device.createRenderPipeline({
+      layout: 'auto',
+      vertex: {module, entryPoint: 'vs'},
+      fragment: {
+        module,
+        entryPoint: 'fs',
+        targets: [{format: this.format}],
+      },
+      // Solid bodies, so they need real occlusion — unlike everything else here,
+      // which is translucent and deliberately order-independent.
+      primitive: {topology: 'triangle-list', cullMode: 'back'},
+      depthStencil: {
+        format: 'depth24plus',
+        depthWriteEnabled: true,
+        depthCompare: 'less',
+      },
+    });
+
+    this.carCapacity = Math.max(capacity, 1);
+    this.carBuffer = this.device.createBuffer({
+      size: this.carCapacity * 32,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    this.carBind = this.device.createBindGroup({
+      layout: this.carPipeline.getBindGroupLayout(0),
+      entries: [
+        {binding: 0, resource: {buffer: this.cameraBuffer}},
+        {binding: 1, resource: {buffer: this.carBuffer}},
+      ],
+    });
+  }
+
+  /** Two vec4 per car; see cars.wgsl for the layout. */
+  updateCars(data: F32, count: number): void {
+    this.carCount = Math.min(count, this.carCapacity);
+    if (this.carCount === 0 || !this.carBuffer) return;
+    this.device.queue.writeBuffer(
+      this.carBuffer,
+      0,
+      data.buffer,
+      data.byteOffset,
+      this.carCount * 32,
+    );
   }
 
   /** `data` is vec4 per train: x, z, packed colour, dwelling flag. */
@@ -350,6 +459,7 @@ export class Renderer {
         ],
       },
       primitive: {topology: 'triangle-list'},
+      depthStencil: TRANSLUCENT_DEPTH,
     });
   }
 
@@ -399,6 +509,22 @@ export class Renderer {
     this.targetWidth = width;
     this.targetHeight = height;
     this.compositeBind = undefined;
+  }
+
+  private ensureDepth(width: number, height: number): GPUTexture {
+    if (
+      !this.depthTexture ||
+      this.depthTexture.width !== width ||
+      this.depthTexture.height !== height
+    ) {
+      this.depthTexture?.destroy();
+      this.depthTexture = this.device.createTexture({
+        size: {width, height},
+        format: 'depth24plus',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+    }
+    return this.depthTexture;
   }
 
   render(
@@ -462,6 +588,10 @@ export class Renderer {
       oit.end();
     }
 
+    // Carriages are the only solid geometry, so they are the only thing that
+    // needs a depth buffer. It is attached to the whole pass and simply ignored
+    // by the translucent pipelines, which do not declare a depth-stencil state.
+    const depth = this.ensureDepth(width, height);
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
@@ -471,6 +601,12 @@ export class Renderer {
           storeOp: 'store',
         },
       ],
+      depthStencilAttachment: {
+        view: depth.createView(),
+        depthClearValue: 1,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'store',
+      },
     });
 
     if (this.segmentCount > 0) {
@@ -496,10 +632,24 @@ export class Renderer {
       pass.draw(3);
     }
 
+    // Stations after the x-ray so a hub marker is never lost inside structure,
+    // but before trains so a train at a platform reads as being *at* it.
+    if (this.stationCount > 0 && this.stationPipeline && this.stationBind) {
+      pass.setPipeline(this.stationPipeline);
+      pass.setBindGroup(0, this.stationBind);
+      pass.draw(6, this.stationCount);
+    }
+
     if (this.trainCount > 0) {
       pass.setPipeline(this.trainPipeline);
       pass.setBindGroup(0, this.trainBind);
       pass.draw(6, this.trainCount);
+    }
+
+    if (this.carCount > 0 && this.carPipeline && this.carBind) {
+      pass.setPipeline(this.carPipeline);
+      pass.setBindGroup(0, this.carBind);
+      pass.draw(36, this.carCount);
     }
 
     pass.end();

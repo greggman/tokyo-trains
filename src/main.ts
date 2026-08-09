@@ -17,6 +17,7 @@ import {
   type TrainPose,
 } from './transit/trains.ts';
 import {toServiceMoment, calendarCandidates, DAY_SEC} from './core/time.ts';
+import {consistFor, carOffsetM, type Consist} from './transit/consist.ts';
 import {geoToEnu} from './core/geo.ts';
 import {AppUi, type ClockState, type LegendEntry} from './ui/app.ts';
 
@@ -54,6 +55,33 @@ const TIER = {complexNear: 400, complexFar: 3000};
 
 /** See xray.wgsl. Surfaced in the UI because it is a deliberate distortion. */
 const VERTICAL_EXAGGERATION = 4;
+
+/**
+ * A train switches from a dot to a chain of carriages once it is close enough
+ * that a dot would be a lie — at 1.2 km a 160 m formation is several pixels long,
+ * so drawing it as one mark hides both its length and which way it faces.
+ *
+ * The test is per train, not per camera: near a station some trains are metres
+ * away and others kilometres, and they should not all change together.
+ */
+const CAR_VISIBLE_RANGE_M = 1600;
+
+/** Bounded so a pathological view cannot try to draw the whole network as boxes. */
+const MAX_CARS = 6000;
+
+/**
+ * Lateral offset of a train from its route centreline, in car widths.
+ *
+ * A route is one polyline shared by both directions, so without this an up-train
+ * and a down-train occupy the same metres and slide through each other. Each
+ * train shifts to the **left of its own heading**, which is the side Japanese
+ * railways run on, so the two directions separate onto their own tracks and pass
+ * cleanly.
+ *
+ * Applied to carriages only: at the zoom where dots are drawn, three metres is
+ * well under a pixel.
+ */
+const TRACK_OFFSET_WIDTHS = 1.05;
 
 /** X-ray palette by category: linear rgb, then baseAlpha / fresnel power / amount. */
 //
@@ -303,6 +331,20 @@ async function main(): Promise<void> {
   renderer.setLines(geometry);
   renderer.setComplex(buildComplexGeometry(complexFile));
   renderer.initTrains(network.trainCount);
+  renderer.initCars(MAX_CARS);
+
+  // Station areas: x, z, line count, unused.
+  {
+    const xz = timetableFile.f32('areaXZ');
+    const lines = timetableFile.u8('areaLines');
+    const areas: F32 = new Float32Array(lines.length * 4);
+    for (let i = 0; i < lines.length; i++) {
+      areas[i * 4] = xz[i * 2]!;
+      areas[i * 4 + 1] = xz[i * 2 + 1]!;
+      areas[i * 4 + 2] = lines[i]!;
+    }
+    renderer.setStationAreas(areas);
+  }
 
   // --- Clock -----------------------------------------------------------------
   const now = toServiceMoment(new Date());
@@ -391,11 +433,24 @@ async function main(): Promise<void> {
 
   // --- Frame loop ------------------------------------------------------------
   const instanceData: F32 = new Float32Array(network.trainCount * 4);
-  const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+  const pose: TrainPose = {
+    x: 0,
+    z: 0,
+    arc: 0,
+    dwelling: false,
+    railway: 0,
+    direction: 1,
+  };
   const active: number[] = [];
   const railwayColors = timetableFile.manifest.railways.map(r =>
     packColor(r.color),
   );
+  const consists: Consist[] = timetableFile.manifest.railways.map(r =>
+    consistFor(r.id, r.label),
+  );
+  const carData: F32 = new Float32Array(MAX_CARS * 8);
+  const carPoint = {x: 0, z: 0};
+  const carAhead = {x: 0, z: 0};
 
   // Precompute which calendar each train's railway should use today, so the
   // per-frame filter is an array lookup rather than string work.
@@ -451,8 +506,78 @@ async function main(): Promise<void> {
 
     network.activeTrains(clock.sec, i => calendarAllowed[i] === 1, active);
     let count = 0;
+    let cars = 0;
+    const eyeX = camera.eye[0]!;
+    const eyeZ = camera.eye[2]!;
+    const rangeSq = CAR_VISIBLE_RANGE_M * CAR_VISIBLE_RANGE_M;
+
     for (const train of active) {
       if (!network.poseAt(train, clock.sec, pose)) continue;
+
+      const near =
+        (pose.x - eyeX) * (pose.x - eyeX) + (pose.z - eyeZ) * (pose.z - eyeZ) <
+        rangeSq;
+
+      if (near && cars + 32 < MAX_CARS) {
+        // Each carriage is sampled at its own arc length, so the formation bends
+        // through curves and noses into a platform instead of sliding rigidly.
+        const consist = consists[pose.railway]!;
+        const colour = railwayColors[pose.railway] ?? 0;
+        const dir = pose.direction;
+        const lateral = consist.widthM * TRACK_OFFSET_WIDTHS;
+
+        for (let i = 0; i < consist.cars; i++) {
+          // The formation straddles the reported position, so `carOffsetM` is
+          // signed towards the front and `dir` turns it into arc space.
+          const centre = pose.arc + dir * carOffsetM(consist, i);
+          network.sampleAt(pose.railway, centre, carPoint);
+
+          // Tangent along INCREASING arc, deliberately independent of which way
+          // this train runs. Sampling "ahead of travel" instead looks equivalent
+          // and is not: about 0.08% of route vertices fold back on themselves
+          // (shortest-path stitching through stub track), and there a
+          // travel-relative sample hands both directions the same vector, which
+          // cancels the offset and puts opposing trains back on top of each
+          // other. Taking one tangent and flipping it by `direction` cannot.
+          network.sampleAt(pose.railway, centre + 4, carAhead);
+          let tx = carAhead.x - carPoint.x;
+          let tz = carAhead.z - carPoint.z;
+          if (Math.hypot(tx, tz) < 1e-4) {
+            // At the very end of a route the forward sample clamps; look back.
+            network.sampleAt(pose.railway, centre - 4, carAhead);
+            tx = carPoint.x - carAhead.x;
+            tz = carPoint.z - carAhead.z;
+          }
+          const len = Math.hypot(tx, tz);
+          if (len < 1e-4) {
+            tx = 1;
+            tz = 0;
+          } else {
+            tx /= len;
+            tz /= len;
+          }
+
+          // Turn the tangent to face the way this train is actually going.
+          const dx = tx * dir;
+          const dz = tz * dir;
+
+          // Left of travel. Render space is x=East, y=Up, z=South, so
+          // left = up x forward = (dz, -dx). Facing north (0,-1) that gives
+          // (-1, 0), which is west — correct.
+          const o = cars * 8;
+          carData[o] = carPoint.x + dz * lateral;
+          carData[o + 1] = carPoint.z - dx * lateral;
+          carData[o + 2] = dx;
+          carData[o + 3] = dz;
+          carData[o + 4] = consist.carLengthM * 0.5;
+          carData[o + 5] = consist.widthM * 0.5;
+          carData[o + 6] = consist.heightM;
+          carData[o + 7] = colour;
+          cars++;
+        }
+        continue;
+      }
+
       instanceData[count * 4] = pose.x;
       instanceData[count * 4 + 1] = pose.z;
       instanceData[count * 4 + 2] = railwayColors[pose.railway] ?? 0;
@@ -460,6 +585,7 @@ async function main(): Promise<void> {
       count++;
     }
     renderer.updateTrains(instanceData, count);
+    renderer.updateCars(carData, cars);
 
     // One continuous world: the complex fades up as the camera closes in and the
     // network map fades back, with no mode switch anywhere.

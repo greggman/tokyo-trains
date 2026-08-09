@@ -477,6 +477,18 @@ so any line whose largest station hop exceeds six times its median is demoted to
 geometry drawn, no trains, and it says so in the legend. Three lines currently fail that check
 (東北線, 東海道線, 成田線), and the build prints them by name rather than passing silently.
 
+## 5.6.2 What no source gives us: train formations
+
+Neither ODPT's key-free subset nor N02 says how many carriages a train has, or how long they
+are. `src/transit/consist.ts` holds a small reviewed table (Oedo 8 × 16.5 m linear-motor stock,
+Marunouchi 6 × 18 m, Mita 6 × 20 m, the Arakawa tram 1 × 13 m, Shinkansen 16 × 25 m) with
+standard commuter stock as the default.
+
+These are **estimates**, and deliberately the ordinary service formation rather than the longest
+a line can run — Tokyo lines vary formation by time of day and service type, and the common case
+is closer to what the viewer shows. Getting one wrong changes a train's appearance, never its
+position: that still comes from the timetable.
+
 ## 5.7 Synthetic fixtures
 
 `tools/make-fixture.ts` generates **ODPT-shaped JSON-LD** for a fake operator, byte-compatible

@@ -85,6 +85,40 @@ interface OdptTrainTimetable {
   }>;
 }
 
+/**
+ * Position on a railway's route at a given arc length. Mirrors the browser's
+ * `sampleRoute`, so a station marker lands exactly where a train stops rather
+ * than at the raw published coordinate, which can sit ~90 m off the track.
+ */
+function samplePolyline(
+  points: number[],
+  starts: number[],
+  railway: {polylineStart: number; hasService: boolean},
+  arc: number,
+  arcs: number[],
+): {x: number; z: number} | null {
+  const polyline = railway.polylineStart;
+  const start = starts[polyline];
+  const end = starts[polyline + 1];
+  if (start === undefined || end === undefined || end - start < 2) return null;
+
+  let lo = start;
+  let hi = end - 1;
+  while (lo < hi - 1) {
+    const mid = (lo + hi) >> 1;
+    if (arcs[mid]! <= arc) lo = mid;
+    else hi = mid;
+  }
+  const a0 = arcs[lo]!;
+  const a1 = arcs[hi]!;
+  const span = a1 - a0;
+  const f = span > 1e-6 ? Math.min(1, Math.max(0, (arc - a0) / span)) : 0;
+  return {
+    x: points[lo * 2]! + (points[hi * 2]! - points[lo * 2]!) * f,
+    z: points[lo * 2 + 1]! + (points[hi * 2 + 1]! - points[lo * 2 + 1]!) * f,
+  };
+}
+
 /** "HH:MM" -> seconds since the 03:00 service-day start. */
 function serviceSeconds(hhmm: string): number {
   const h = Number(hhmm.slice(0, 2));
@@ -597,6 +631,116 @@ async function main(): Promise<void> {
   }
   trainStarts.push(stopStation.length);
 
+  // --- Station areas ---------------------------------------------------------
+  //
+  // Stations are currently invisible at network zoom, so the map reads as
+  // coloured spaghetti with dots crawling along it. What makes a rail network
+  // legible is where the lines *meet*, so cluster every railway's stations by
+  // proximity and size the marker by how many distinct lines share the cluster.
+  // Shinjuku, Ikebukuro, Tokyo and Shibuya then stand out for the right reason,
+  // and small stops stay small.
+  //
+  // This is also the seed of the complex model (PLAN.md §2.1): a cluster is a
+  // first approximation of a complex, though real membership is walkable
+  // connectivity and must still be authored by hand.
+  const CLUSTER_RADIUS_M = 320;
+
+  interface AreaBuild {
+    x: number;
+    z: number;
+    names: Map<string, number>;
+    railways: Set<number>;
+    count: number;
+  }
+  const areas: AreaBuild[] = [];
+  // Grid index so clustering is not quadratic over 2300 stations.
+  const grid = new Map<string, number[]>();
+  const cellOf = (x: number, z: number) =>
+    `${Math.floor(x / CLUSTER_RADIUS_M)},${Math.floor(z / CLUSTER_RADIUS_M)}`;
+
+  for (let ri = 0; ri < railwayOut.length; ri++) {
+    const railway = railwayOut[ri]!;
+    const seen = new Set<string>();
+    for (const st of railway.stations) {
+      if (seen.has(st.id)) continue; // a loop repeats its closing station
+      seen.add(st.id);
+
+      const point = samplePolyline(
+        routePoints,
+        routeStarts,
+        railway,
+        st.arc,
+        routeArcs,
+      );
+      if (!point) continue;
+
+      let target: AreaBuild | undefined;
+      const cx = Math.floor(point.x / CLUSTER_RADIUS_M);
+      const cz = Math.floor(point.z / CLUSTER_RADIUS_M);
+      let best = CLUSTER_RADIUS_M * CLUSTER_RADIUS_M;
+      for (let dx = -1; dx <= 1 && !target; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (const index of grid.get(`${cx + dx},${cz + dz}`) ?? []) {
+            const a = areas[index]!;
+            const d = (a.x - point.x) ** 2 + (a.z - point.z) ** 2;
+            if (d < best) {
+              best = d;
+              target = a;
+            }
+          }
+        }
+      }
+
+      if (target) {
+        // Running mean keeps the marker centred on its members.
+        target.x += (point.x - target.x) / (target.count + 1);
+        target.z += (point.z - target.z) / (target.count + 1);
+        target.count++;
+        target.railways.add(ri);
+        target.names.set(st.title, (target.names.get(st.title) ?? 0) + 1);
+      } else {
+        const area: AreaBuild = {
+          x: point.x,
+          z: point.z,
+          names: new Map([[st.title, 1]]),
+          railways: new Set([ri]),
+          count: 1,
+        };
+        areas.push(area);
+        const key = cellOf(point.x, point.z);
+        const bucket = grid.get(key);
+        if (bucket) bucket.push(areas.length - 1);
+        else grid.set(key, [areas.length - 1]);
+      }
+    }
+  }
+
+  const areaXZ = new Float32Array(areas.length * 2);
+  const areaLines = new Uint8Array(areas.length);
+  const areaNames: string[] = [];
+  for (let i = 0; i < areas.length; i++) {
+    const a = areas[i]!;
+    areaXZ[i * 2] = a.x;
+    areaXZ[i * 2 + 1] = a.z;
+    areaLines[i] = Math.min(255, a.railways.size);
+    // The most common member name; ties go to whichever came first.
+    let bestName = '';
+    let bestCount = -1;
+    for (const [name, count] of a.names) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestName = name;
+      }
+    }
+    areaNames.push(bestName);
+  }
+
+  const hubs = areas.filter(a => a.railways.size >= 4).length;
+  log(
+    `  ${areas.length} station areas clustered from ${areas.reduce((n, a) => n + a.count, 0)} ` +
+      `platforms (${hubs} served by 4+ lines)`,
+  );
+
   // --- Pack ------------------------------------------------------------------
   const chunks: PendingChunk[] = [
     {name: 'routePoints', fmt: 'f32x2', data: Float32Array.from(routePoints)},
@@ -609,6 +753,8 @@ async function main(): Promise<void> {
     {name: 'stopStation', fmt: 'u16', data: Uint16Array.from(stopStation)},
     {name: 'stopArrive', fmt: 'u32', data: Uint32Array.from(stopArrive)},
     {name: 'stopDepart', fmt: 'u32', data: Uint32Array.from(stopDepart)},
+    {name: 'areaXZ', fmt: 'f32x2', data: areaXZ},
+    {name: 'areaLines', fmt: 'u8', data: areaLines},
   ];
 
   const outPath = join(ASSETS, 'timetables.stn');
@@ -648,6 +794,7 @@ async function main(): Promise<void> {
       trainCount: trainRailway.length,
       stopCount: stopStation.length,
       trainNumbers,
+      areaNames,
       attribution: [
         '公共交通オープンデータセンター (CC BY 4.0)',
         '国土数値情報 N02 鉄道データ (国土交通省)',

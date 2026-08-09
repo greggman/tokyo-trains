@@ -1,4 +1,4 @@
-# t-subway
+# tokyo-trains
 
 X-ray 3D viewer for Tokyo rail station complexes, with trains driven by published
 timetables and a user-controlled clock. No rendering libraries — WebGPU and WebGL2 directly.
@@ -31,6 +31,12 @@ Drag to pan, shift-drag (or right-drag) to orbit, wheel to zoom toward the point
 one finger pans, two pinch, pan and twist. The clock panel scrubs through the service day and picks a date — holidays select
 the holiday timetable, so a Tuesday that happens to be 山の日 runs a Sunday service.
 
+Station areas are drawn as rings sized by how many lines meet there, so interchanges stand out
+from single-line stops. Zoom in past ~1.6 km and trains stop being dots and become chains of
+carriages that bend through curves, draw into platforms, and run on the left so opposing
+services pass rather than intersect — car counts are estimated per line,
+since no open source publishes them.
+
 "Shinjuku complex" flies you into the x-ray. Depth is exaggerated ×4 by default — a station
 complex is far wider than it is deep, so at true scale the layering is invisible — and the
 checkbox next to it turns that off.
@@ -56,6 +62,7 @@ is fully resumable — already-downloaded files are skipped.
 | `npm run build:complex` | OSM indoor geometry → `assets/complex-shinjuku.stn` |
 | `npm run typecheck` | `tsc` over `src/` and `tools/` separately |
 | `npm run lint` / `npm run fix` | gts |
+| `npm run check` | typecheck + lint + test, as CI runs them |
 | `npm test` | Node test runner |
 
 ## Deploying
@@ -130,6 +137,22 @@ how far each station had to snap to the track, and any data repairs it applied.
 
 `src/` and `tools/` deliberately do not share a `tsconfig`, so DOM types can never leak
 into the pipeline nor Node types into the renderer.
+
+## Verifying changes
+
+```sh
+npm run check      # typecheck + lint + test, same order CI runs them
+```
+
+Two traps that made local checks disagree with CI, both now fixed but worth knowing:
+
+- **Trust exit codes, not greps.** `tsc` colourises its output, so the text is
+  `error<ESC>[0m<ESC>[90m TS2345` and a plain `grep "error TS"` matches nothing and
+  reports success. Every script here fails loudly via its exit status; check that.
+- **`composite`/`incremental` is off deliberately.** gts's base config enables it, and
+  combined with `noEmit` the `.tsbuildinfo` cache replayed a stale success: a genuine
+  type error appeared on a cold run and vanished on the next. A few seconds of
+  rechecking is worth a gate that can be trusted.
 
 ## Working on `tools/`
 

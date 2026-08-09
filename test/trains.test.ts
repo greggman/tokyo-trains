@@ -231,7 +231,14 @@ describe(
       assert.ok(last.arc > 4000, `loop is only ${last.arc} m round`);
 
       // A train that keeps going must end up back where it started.
-      const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const pose: TrainPose = {
+        x: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
       const index = n.manifest.railways.indexOf(disney);
       const active: number[] = [];
       n.activeTrains(30000, () => true, active);
@@ -310,7 +317,14 @@ describe(
       const active: number[] = [];
       n.activeTrains(30000, () => true, active);
 
-      const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const pose: TrainPose = {
+        x: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
       const perLine = new Map<number, number>();
       for (const t of active) {
         if (!n.poseAt(t, 30000, pose)) continue;
@@ -363,8 +377,22 @@ describe(
 
     test('synthetic trains move continuously and stay on route', async () => {
       const n = await load();
-      const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
-      const prev: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const pose: TrainPose = {
+        x: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
+      const prev: TrainPose = {
+        x: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
       const active: number[] = [];
       n.activeTrains(30000, () => true, active);
 
@@ -423,8 +451,22 @@ describe(
 
     test('positions are continuous — no train teleports between frames', async () => {
       const n = await load();
-      const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
-      const prev: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const pose: TrainPose = {
+        x: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
+      const prev: TrainPose = {
+        x: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
       const weekday = (i: number) => n.calendarOf(i).endsWith(':Weekday');
       const active: number[] = [];
       n.activeTrains(30000, weekday, active);
@@ -484,13 +526,21 @@ describe(
       assert.ok(Math.abs(tochomae[0]!.arc - tochomae[1]!.arc) > 20_000);
 
       // No scheduled run anywhere may imply a speed only a loop bug could produce.
-      const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const pose: TrainPose = {
+        x: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
       const previous: TrainPose = {
         x: 0,
         z: 0,
         arc: 0,
         dwelling: false,
         railway: 0,
+        direction: 1,
       };
       let worst = 0;
       for (let train = 0; train < n.trainCount; train += 7) {
@@ -511,8 +561,22 @@ describe(
 
     test('poseAt is pure — same input, same output, any order', async () => {
       const n = await load();
-      const a: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
-      const b: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const a: TrainPose = {
+        x: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
+      const b: TrainPose = {
+        x: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
       const weekday = (i: number) => n.calendarOf(i).endsWith(':Weekday');
       const active: number[] = [];
       n.activeTrains(30000, weekday, active);
@@ -541,7 +605,14 @@ describe(
 
     test('dwelling trains sit exactly on their station arc', async () => {
       const n = await load();
-      const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const pose: TrainPose = {
+        x: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
       const weekday = (i: number) => n.calendarOf(i).endsWith(':Weekday');
       const active: number[] = [];
       n.activeTrains(30000, weekday, active);

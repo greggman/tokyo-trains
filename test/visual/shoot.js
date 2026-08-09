@@ -9,10 +9,7 @@ const setSec = process.argv[3];
 const setDate = process.argv[4];
 const focus = process.argv[5];
 
-const browser = await puppeteer.launch({
-  headless: true,
-  args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal'],
-});
+const browser = await puppeteer.launch();
 const page = await browser.newPage();
 await page.setViewport({width: 1280, height: 800, deviceScaleFactor: 1});
 
