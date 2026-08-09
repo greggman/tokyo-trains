@@ -477,6 +477,19 @@ so any line whose largest station hop exceeds six times its median is demoted to
 geometry drawn, no trains, and it says so in the legend. Three lines currently fail that check
 (東北線, 東海道線, 成田線), and the build prints them by name rather than passing silently.
 
+## 5.6.1a Track height comes from OSM, not N02
+
+N02 is two-dimensional. The only open source that says how deep a line runs is OSM's `level`
+tagging inside a mapped complex, which is why trains only find their platforms where a complex
+has been fetched. Two traps, both of which produced plausible-looking wrong answers:
+
+- **A line's rails and its platform can be tagged at different levels.** At Shinjuku the Oedo
+  Line's rail ways are level −4 and its platform is level −7 — 16 m apart. The platform is where
+  a train stops, so it has to win.
+- **`stop_area` names carry the line in parentheses** — 新宿 (都営地下鉄大江戸線) — which is the
+  only way to attribute a platform to a line, and is stripped by any normaliser that discards
+  parenthesised text.
+
 ## 5.6.2 What no source gives us: train formations
 
 Neither ODPT's key-free subset nor N02 says how many carriages a train has, or how long they

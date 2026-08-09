@@ -233,6 +233,7 @@ describe(
       // A train that keeps going must end up back where it started.
       const pose: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,
@@ -268,6 +269,72 @@ describe(
         loops.length < 10,
         `${loops.length} loops looks like over-detection`,
       );
+    });
+
+    test('a train at a terminus keeps its shape past the end of the line', async () => {
+      const n = await load();
+      const index = n.manifest.railways.findIndex(
+        r => r.hasService && r.lengthM > 5000,
+      );
+      const railway = n.manifest.railways[index]!;
+      const out = {x: 0, y: 0, z: 0};
+
+      // Most of a formation standing at a terminus lies beyond the last point of
+      // the polyline. Clamping piled those carriages onto one vertex, which also
+      // collapsed the heading and swung the tail of the train sideways.
+      const samples: Array<{x: number; z: number}> = [];
+      for (let d = 0; d <= 200; d += 25) {
+        n.sampleAt(index, railway.lengthM + d, out);
+        samples.push({x: out.x, z: out.z});
+      }
+
+      for (let i = 1; i < samples.length; i++) {
+        const step = Math.hypot(
+          samples[i]!.x - samples[i - 1]!.x,
+          samples[i]!.z - samples[i - 1]!.z,
+        );
+        assert.ok(
+          Math.abs(step - 25) < 0.5,
+          `25 m of arc past the end moved ${step.toFixed(2)} m`,
+        );
+      }
+
+      // And it must be a straight continuation, not a turn: every step shares a
+      // direction with the first.
+      const dir0 = {
+        x: samples[1]!.x - samples[0]!.x,
+        z: samples[1]!.z - samples[0]!.z,
+      };
+      const len0 = Math.hypot(dir0.x, dir0.z);
+      for (let i = 2; i < samples.length; i++) {
+        const dx = samples[i]!.x - samples[i - 1]!.x;
+        const dz = samples[i]!.z - samples[i - 1]!.z;
+        const cos = (dx * dir0.x + dz * dir0.z) / (Math.hypot(dx, dz) * len0);
+        assert.ok(cos > 0.9999, `direction turned past the end (cos ${cos})`);
+      }
+    });
+
+    test('the same holds before the start of a line', async () => {
+      const n = await load();
+      const index = n.manifest.railways.findIndex(
+        r => r.hasService && r.lengthM > 5000,
+      );
+      const out = {x: 0, y: 0, z: 0};
+      const samples: Array<{x: number; z: number}> = [];
+      for (let d = -200; d <= 0; d += 25) {
+        n.sampleAt(index, d, out);
+        samples.push({x: out.x, z: out.z});
+      }
+      for (let i = 1; i < samples.length; i++) {
+        const step = Math.hypot(
+          samples[i]!.x - samples[i - 1]!.x,
+          samples[i]!.z - samples[i - 1]!.z,
+        );
+        assert.ok(
+          Math.abs(step - 25) < 0.5,
+          `25 m of arc before the start moved ${step.toFixed(2)} m`,
+        );
+      }
     });
 
     test('no line draws a hop that is not really there', async () => {
@@ -319,6 +386,7 @@ describe(
 
       const pose: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,
@@ -379,6 +447,7 @@ describe(
       const n = await load();
       const pose: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,
@@ -387,6 +456,7 @@ describe(
       };
       const prev: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,
@@ -453,6 +523,7 @@ describe(
       const n = await load();
       const pose: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,
@@ -461,6 +532,7 @@ describe(
       };
       const prev: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,
@@ -528,6 +600,7 @@ describe(
       // No scheduled run anywhere may imply a speed only a loop bug could produce.
       const pose: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,
@@ -536,6 +609,7 @@ describe(
       };
       const previous: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,
@@ -563,6 +637,7 @@ describe(
       const n = await load();
       const a: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,
@@ -571,6 +646,7 @@ describe(
       };
       const b: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,
@@ -607,6 +683,7 @@ describe(
       const n = await load();
       const pose: TrainPose = {
         x: 0,
+        y: 0,
         z: 0,
         arc: 0,
         dwelling: false,

@@ -12,7 +12,9 @@ struct Camera {
 };
 
 @group(0) @binding(0) var<uniform> camera : Camera;
-// Per train: xy = ENU position, z = packed rgb, w = flags (1 = dwelling).
+// Two vec4 per train:
+//   a: xyz = ENU position (y is track height), w = packed rgb
+//   b: x = 1 while dwelling
 @group(0) @binding(1) var<storage, read> instances : array<vec4<f32>>;
 
 struct VertexOut {
@@ -36,7 +38,9 @@ fn vs(
   @builtin(vertex_index) vertexIndex : u32,
   @builtin(instance_index) instanceIndex : u32,
 ) -> VertexOut {
-  let inst = instances[instanceIndex];
+  let inst = instances[instanceIndex * 2u];
+  let flags = instances[instanceIndex * 2u + 1u];
+  let dwelling = flags.x;
 
   let corner = array<vec2<f32>, 6>(
     vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, 1.0),
@@ -44,20 +48,25 @@ fn vs(
   );
   let c = corner[vertexIndex];
 
-  let clip = camera.viewProj * vec4<f32>(inst.x, 0.0, inst.y, 1.0);
+  let clip = camera.viewProj * vec4<f32>(
+    inst.x,
+    inst.y * camera.verticalScale,
+    inst.z,
+    1.0,
+  );
   let w = max(clip.w, 1e-6);
 
   // A stopped train reads as slightly larger, so platforms visibly pulse as
   // services call rather than everything sliding uniformly. Dots shrink a little
   // once a complex fills the frame, where the structure is the subject.
-  let sizePx = mix(4.0, 5.6, inst.w) * mix(1.0, 0.75, camera.tierBlend);
+  let sizePx = mix(4.0, 5.6, dwelling) * mix(1.0, 0.75, camera.tierBlend);
   let offset = c * sizePx / (camera.viewport * 0.5) * w;
 
   var out : VertexOut;
   out.position = vec4<f32>(clip.xy + offset, clip.z, w);
-  out.color = unpackColor(inst.z);
+  out.color = unpackColor(inst.w);
   out.offset = c;
-  out.dwelling = inst.w;
+  out.dwelling = dwelling;
   return out;
 }
 

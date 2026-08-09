@@ -14,8 +14,10 @@ struct Camera {
 };
 
 @group(0) @binding(0) var<uniform> camera : Camera;
-// a: xy = centre in ENU, zw = unit heading (cos, sin) along the track.
-// b: x = half length, y = half width, z = height, w = packed rgb.
+// Three vec4 per carriage:
+//   a: xyz = centre in ENU (y is track height), w = packed rgb
+//   b: xy = unit heading along the track, z = half length, w = half width
+//   c: x = body height
 @group(0) @binding(1) var<storage, read> cars : array<vec4<f32>>;
 
 struct VertexOut {
@@ -76,23 +78,34 @@ fn vs(
   @builtin(vertex_index) vertexIndex : u32,
   @builtin(instance_index) instanceIndex : u32,
 ) -> VertexOut {
-  let a = cars[instanceIndex * 2u];
-  let b = cars[instanceIndex * 2u + 1u];
+  let a = cars[instanceIndex * 3u];
+  let b = cars[instanceIndex * 3u + 1u];
+  let c = cars[instanceIndex * 3u + 2u];
+
+  let halfLength = b.z;
+  let halfWidth = b.w;
+  let bodyHeight = c.x;
 
   let corner = cubeCorner(vertexIndex);
   let normal = cubeNormal(vertexIndex);
 
   // Local axes: x runs along the track, z across it, y up.
-  let forward = vec2<f32>(a.z, a.w);
-  let right = vec2<f32>(-a.w, a.z);
+  let forward = vec2<f32>(b.x, b.y);
+  let right = vec2<f32>(-b.y, b.x);
 
-  let local = vec3<f32>(corner.x * b.x, corner.y * b.z * 0.5, corner.z * b.y);
+  let local = vec3<f32>(
+    corner.x * halfLength,
+    corner.y * bodyHeight * 0.5,
+    corner.z * halfWidth,
+  );
   let world = vec3<f32>(
     a.x + forward.x * local.x + right.x * local.z,
-    // Sit on the ground rather than centred in it, and follow the same vertical
-    // exaggeration as the station geometry so the two never disagree.
-    (local.y + b.z * 0.5) * camera.verticalScale,
-    a.y + forward.y * local.x + right.y * local.z,
+    // Exaggerate the rail *height* so the train meets the platform the x-ray
+    // draws, but never the body itself. Scaling both turned a 3.6 m carriage
+    // into a 14.4 m one — a tall thin plate standing across the track rather
+    // than a box lying along it.
+    a.y * camera.verticalScale + local.y + bodyHeight * 0.5,
+    a.z + forward.y * local.x + right.y * local.z,
   );
 
   let worldNormal = vec3<f32>(
@@ -104,7 +117,7 @@ fn vs(
   var out : VertexOut;
   out.position = camera.viewProj * vec4<f32>(world, 1.0);
   out.normal = worldNormal;
-  out.colour = unpackColour(b.w);
+  out.colour = unpackColour(a.w);
   out.alongCar = corner.x;
   return out;
 }

@@ -80,6 +80,11 @@ const MAX_ACCEL = 1.0;
 export interface TrainPose {
   /** ENU x, metres. */
   x: number;
+  /**
+   * ENU y, metres. Zero at the surface; negative inside a complex where OSM
+   * says the line runs underground. See tools/lib/track-depth.ts.
+   */
+  y: number;
   /** ENU z, metres. */
   z: number;
   /** Arc length along the route, metres. */
@@ -116,6 +121,7 @@ interface SyntheticEntry {
 /** Reused by `sampleAt` so per-car sampling allocates nothing per frame. */
 const SCRATCH: TrainPose = {
   x: 0,
+  y: 0,
   z: 0,
   arc: 0,
   dwelling: false,
@@ -128,6 +134,7 @@ export class Network {
 
   private readonly routePoints: Float32Array;
   private readonly routeArcs: Float32Array;
+  private readonly routeYs: Float32Array;
   private readonly routeStarts: Uint32Array;
 
   private readonly trainStarts: Uint32Array;
@@ -162,6 +169,7 @@ export class Network {
     this.manifest = file.manifest;
     this.routePoints = file.f32('routePoints');
     this.routeArcs = file.f32('routeArcs');
+    this.routeYs = file.f32('routeY');
     this.routeStarts = file.u32('routeStarts');
     this.trainStarts = file.u32('trainStarts');
     this.trainRailway = file.u8('trainRailway');
@@ -359,23 +367,70 @@ export class Network {
    * sampling per car is what makes a formation articulate through curves instead
    * of sliding as one rigid mark.
    */
-  sampleAt(railway: number, arc: number, out: {x: number; z: number}): void {
+  sampleAt(
+    railway: number,
+    arc: number,
+    out: {x: number; y: number; z: number},
+  ): void {
     const pose = SCRATCH;
     this.sampleRoute(railway, arc, pose);
     out.x = pose.x;
+    out.y = pose.y;
     out.z = pose.z;
   }
 
-  /** Position on a route by arc length, by binary search over the cumulative table. */
+  /**
+   * Position on a route by arc length, by binary search over the cumulative table.
+   *
+   * Beyond either end the route is **extrapolated** along its final segment
+   * rather than clamped. A train standing at a terminus has most of its
+   * formation past the last point of the polyline, and clamping piled every one
+   * of those carriages onto the same vertex — where the heading, taken from two
+   * samples that had collapsed together, then swung to an arbitrary direction and
+   * the tail of the train stuck out sideways.
+   */
   private sampleRoute(railway: number, arc: number, out: TrainPose): void {
     // Railways carrying a service always have exactly one polyline; track-only
     // railways may have many, but nothing ever samples those.
     const polyline = this.manifest.railways[railway]!.polylineStart;
     const start = this.routeStarts[polyline]!;
     const end = this.routeStarts[polyline + 1]!;
+    const last = end - 1;
+
+    if (end - start < 2) {
+      out.x = this.routePoints[start * 2] ?? 0;
+      out.y = this.routeYs[start] ?? 0;
+      out.z = this.routePoints[start * 2 + 1] ?? 0;
+      out.arc = arc;
+      return;
+    }
+
+    const firstArc = this.routeArcs[start]!;
+    const lastArc = this.routeArcs[last]!;
+
+    if (arc < firstArc) {
+      this.extrapolate(
+        start,
+        this.nextDistinct(start, last, 1),
+        arc - firstArc,
+        out,
+      );
+      out.arc = arc;
+      return;
+    }
+    if (arc > lastArc) {
+      this.extrapolate(
+        last,
+        this.nextDistinct(last, start, -1),
+        arc - lastArc,
+        out,
+      );
+      out.arc = arc;
+      return;
+    }
 
     let lo = start;
-    let hi = end - 1;
+    let hi = last;
     while (lo < hi - 1) {
       const mid = (lo + hi) >> 1;
       if (this.routeArcs[mid]! <= arc) lo = mid;
@@ -392,9 +447,65 @@ export class Network {
     const x1 = this.routePoints[hi * 2]!;
     const z1 = this.routePoints[hi * 2 + 1]!;
 
+    const y0 = this.routeYs[lo]!;
+    const y1 = this.routeYs[hi]!;
+
     out.x = x0 + (x1 - x0) * f;
+    out.y = y0 + (y1 - y0) * f;
     out.z = z0 + (z1 - z0) * f;
     out.arc = arc;
+  }
+
+  /**
+   * First index from `from` towards `limit` whose point differs from `from`'s.
+   *
+   * Route polylines can end in repeated or near-coincident vertices, and taking
+   * the immediate neighbour would give a zero-length direction to extrapolate
+   * along — the very degeneracy this is meant to avoid.
+   */
+  private nextDistinct(from: number, limit: number, step: number): number {
+    const x = this.routePoints[from * 2]!;
+    const z = this.routePoints[from * 2 + 1]!;
+    for (let i = from + step; step > 0 ? i <= limit : i >= limit; i += step) {
+      const dx = this.routePoints[i * 2]! - x;
+      const dz = this.routePoints[i * 2 + 1]! - z;
+      if (dx * dx + dz * dz > 1e-6) return i;
+    }
+    return from;
+  }
+
+  /** Continue past `anchor`, away from `inward`, by `distance` metres. */
+  private extrapolate(
+    anchor: number,
+    inward: number,
+    distance: number,
+    out: TrainPose,
+  ): void {
+    const x = this.routePoints[anchor * 2]!;
+    const z = this.routePoints[anchor * 2 + 1]!;
+    const y = this.routeYs[anchor]!;
+
+    let dx = x - this.routePoints[inward * 2]!;
+    let dz = z - this.routePoints[inward * 2 + 1]!;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6) {
+      out.x = x;
+      out.y = y;
+      out.z = z;
+      return;
+    }
+    dx /= len;
+    dz /= len;
+
+    // `distance` is signed against the route's own direction: negative before
+    // the start, positive after the end, and the anchor direction already points
+    // outward in both cases.
+    const along = Math.abs(distance);
+    out.x = x + dx * along;
+    out.z = z + dz * along;
+    // Height stays level past a terminus; there is nothing to interpolate
+    // towards, and sloping off into nowhere would look worse than flat.
+    out.y = y;
   }
 
   /**

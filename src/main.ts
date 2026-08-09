@@ -432,9 +432,10 @@ async function main(): Promise<void> {
   );
 
   // --- Frame loop ------------------------------------------------------------
-  const instanceData: F32 = new Float32Array(network.trainCount * 4);
+  const instanceData: F32 = new Float32Array(network.trainCount * 8);
   const pose: TrainPose = {
     x: 0,
+    y: 0,
     z: 0,
     arc: 0,
     dwelling: false,
@@ -448,9 +449,9 @@ async function main(): Promise<void> {
   const consists: Consist[] = timetableFile.manifest.railways.map(r =>
     consistFor(r.id, r.label),
   );
-  const carData: F32 = new Float32Array(MAX_CARS * 8);
-  const carPoint = {x: 0, z: 0};
-  const carAhead = {x: 0, z: 0};
+  const carData: F32 = new Float32Array(MAX_CARS * 12);
+  const carPoint = {x: 0, y: 0, z: 0};
+  const carAhead = {x: 0, y: 0, z: 0};
 
   // Precompute which calendar each train's railway should use today, so the
   // per-frame filter is an array lookup rather than string work.
@@ -470,6 +471,11 @@ async function main(): Promise<void> {
     calendarDay = clock.day.getTime();
   };
   refreshCalendar();
+
+  // Debug handle for the screenshot harness in test/visual. Attached rather than
+  // exported because the harness drives a real page, and reproducing a reported
+  // visual bug means putting the camera exactly where the reporter had it.
+  (window as unknown as {tsubway?: unknown}).tsubway = {camera, renderer, clock};
 
   boot.style.display = 'none';
 
@@ -564,24 +570,27 @@ async function main(): Promise<void> {
           // Left of travel. Render space is x=East, y=Up, z=South, so
           // left = up x forward = (dz, -dx). Facing north (0,-1) that gives
           // (-1, 0), which is west — correct.
-          const o = cars * 8;
+          const o = cars * 12;
           carData[o] = carPoint.x + dz * lateral;
-          carData[o + 1] = carPoint.z - dx * lateral;
-          carData[o + 2] = dx;
-          carData[o + 3] = dz;
-          carData[o + 4] = consist.carLengthM * 0.5;
-          carData[o + 5] = consist.widthM * 0.5;
-          carData[o + 6] = consist.heightM;
-          carData[o + 7] = colour;
+          carData[o + 1] = carPoint.y;
+          carData[o + 2] = carPoint.z - dx * lateral;
+          carData[o + 3] = colour;
+          carData[o + 4] = dx;
+          carData[o + 5] = dz;
+          carData[o + 6] = consist.carLengthM * 0.5;
+          carData[o + 7] = consist.widthM * 0.5;
+          carData[o + 8] = consist.heightM;
           cars++;
         }
         continue;
       }
 
-      instanceData[count * 4] = pose.x;
-      instanceData[count * 4 + 1] = pose.z;
-      instanceData[count * 4 + 2] = railwayColors[pose.railway] ?? 0;
-      instanceData[count * 4 + 3] = pose.dwelling ? 1 : 0;
+      const o = count * 8;
+      instanceData[o] = pose.x;
+      instanceData[o + 1] = pose.y;
+      instanceData[o + 2] = pose.z;
+      instanceData[o + 3] = railwayColors[pose.railway] ?? 0;
+      instanceData[o + 4] = pose.dwelling ? 1 : 0;
       count++;
     }
     renderer.updateTrains(instanceData, count);

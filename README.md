@@ -34,7 +34,8 @@ the holiday timetable, so a Tuesday that happens to be 山の日 runs a Sunday s
 Station areas are drawn as rings sized by how many lines meet there, so interchanges stand out
 from single-line stops. Zoom in past ~1.6 km and trains stop being dots and become chains of
 carriages that bend through curves, draw into platforms, and run on the left so opposing
-services pass rather than intersect — car counts are estimated per line,
+services pass rather than intersect. Inside Shinjuku they descend to their real platforms —
+Oedo at −38.5 m, Marunouchi at −11 m, JR at grade — matching the x-ray around them — car counts are estimated per line,
 since no open source publishes them.
 
 "Shinjuku complex" flies you into the x-ray. Depth is exaggerated ×4 by default — a station

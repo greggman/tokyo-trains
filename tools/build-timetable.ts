@@ -14,8 +14,21 @@ import {
   operatorColor,
 } from './lib/rail-join.ts';
 import {buildRoute, orderStationsAlongLine} from './lib/route-graph.ts';
+import {
+  extractDepthHints,
+  assignRouteHeights,
+  matchDepthHints,
+  type DepthHint,
+} from './lib/track-depth.ts';
 import {writeStn, type PendingChunk} from './lib/stn-write.ts';
-import {ensureDir, ASSETS, RAW_ODPT, RAW_N02} from './lib/paths.ts';
+import {
+  ensureDir,
+  ASSETS,
+  RAW_ODPT,
+  RAW_N02,
+  RAW_OSM,
+  CURATED,
+} from './lib/paths.ts';
 import {log, bytes} from './lib/http.ts';
 
 /**
@@ -43,6 +56,16 @@ const VIEW = {minLat: 34.85, maxLat: 36.6, minLon: 138.85, maxLon: 141.0};
  * bundle small and makes the fabrication structural rather than a flag on data
  * that otherwise looks measured.
  */
+/**
+ * How track height is recovered. See tools/lib/track-depth.ts.
+ *
+ * `snapRadius` is generous because N02 and OSM disagree about where a line runs
+ * by a few tens of metres; `ramp` is the arc distance over which a line returns
+ * to the surface once OSM coverage runs out, long enough that a train is visibly
+ * descending on approach rather than dropping through the floor.
+ */
+const DEPTH = {snapRadiusM: 90, rampM: 900};
+
 const SYNTHETIC = {
   firstDepartSec: 5 * 3600 - SERVICE_DAY_START_SEC + 86400 * 0,
   lastDepartSec: 24 * 3600 - SERVICE_DAY_START_SEC,
@@ -270,8 +293,45 @@ async function main(): Promise<void> {
     stationsByKey.set(key, list);
   }
 
+  // --- Track heights ---------------------------------------------------------
+  const levels = JSON.parse(
+    await readFile(join(CURATED, 'levels.json'), 'utf8'),
+  ) as {
+    default: {metresPerLevelBelow: number; metresPerLevelAbove: number};
+  };
+
+  const depthHints = new Map<string, DepthHint[]>();
+  let complexesWithDepth = 0;
+  for (const complexId of ['shinjuku']) {
+    let osm: {elements: never[]};
+    try {
+      osm = JSON.parse(
+        await readFile(join(RAW_OSM, `${complexId}.json`), 'utf8'),
+      ) as {elements: never[]};
+    } catch {
+      log(`  no OSM data for ${complexId}; its lines stay at ground level`);
+      continue;
+    }
+    complexesWithDepth++;
+    for (const [name, hints] of extractDepthHints(
+      osm,
+      levels.default.metresPerLevelBelow,
+      levels.default.metresPerLevelAbove,
+    )) {
+      const existing = depthHints.get(name);
+      if (existing) existing.push(...hints);
+      else depthHints.set(name, hints);
+    }
+  }
+  log(
+    `  depth hints from ${complexesWithDepth} complex(es): ` +
+      `${depthHints.size} named lines, ` +
+      `${[...depthHints.values()].reduce((n, h) => n + h.length, 0)} points`,
+  );
+
   // --- Routes ----------------------------------------------------------------
   const routePoints: number[] = [];
+  const routeY: number[] = [];
   const routeStarts: number[] = [];
   const routeArcs: number[] = [];
 
@@ -308,6 +368,7 @@ async function main(): Promise<void> {
   let skippedTooFewStations = 0;
   const rejectedOrdering: string[] = [];
   const loopLines: string[] = [];
+  const depthApplied: string[] = [];
   const lineNameOf = (key: string) => key.split(' ').slice(1).join(' ') || key;
 
   for (const [key, segments] of [...segmentsByKey].sort()) {
@@ -410,6 +471,23 @@ async function main(): Promise<void> {
       }
       for (let i = 0; i < route.arcs.length; i++)
         routeArcs.push(route.arcs[i]!);
+
+      // Height, wherever a mapped complex says this line runs below ground.
+      const matched: DepthHint[] = matchDepthHints(depthHints, lineNameOf(key));
+      const heights = assignRouteHeights(
+        route.points,
+        route.arcs,
+        matched,
+        DEPTH.snapRadiusM,
+        DEPTH.rampM,
+      );
+      for (let i = 0; i < heights.length; i++) routeY.push(heights[i]!);
+
+      let deepest = 0;
+      for (const h of heights) if (h < deepest) deepest = h;
+      if (deepest < -1) {
+        depthApplied.push(`${lineNameOf(key)} to ${deepest.toFixed(1)} m`);
+      }
     } else {
       // Raw clipped segments: correct track, no running order implied.
       for (const seg of segments) {
@@ -421,6 +499,7 @@ async function main(): Promise<void> {
           }
           routePoints.push(seg[i]!, seg[i + 1]!);
           routeArcs.push(arc);
+          routeY.push(0);
         }
       }
     }
@@ -742,9 +821,25 @@ async function main(): Promise<void> {
   );
 
   // --- Pack ------------------------------------------------------------------
+  // Parallel arrays with no structural link between them, so a missed push in
+  // one branch silently shifts every height onto the wrong point. The last time
+  // this slipped, routeY covered only the track-only lines and nothing complained.
+  if (routeY.length !== routePoints.length / 2) {
+    throw new Error(
+      `routeY has ${routeY.length} entries for ${routePoints.length / 2} route ` +
+        'points — some branch failed to emit a height',
+    );
+  }
+  if (routeArcs.length !== routePoints.length / 2) {
+    throw new Error(
+      `routeArcs has ${routeArcs.length} entries for ${routePoints.length / 2} points`,
+    );
+  }
+
   const chunks: PendingChunk[] = [
     {name: 'routePoints', fmt: 'f32x2', data: Float32Array.from(routePoints)},
     {name: 'routeArcs', fmt: 'f32', data: Float32Array.from(routeArcs)},
+    {name: 'routeY', fmt: 'f32', data: Float32Array.from(routeY)},
     {name: 'routeStarts', fmt: 'u32', data: Uint32Array.from(routeStarts)},
     {name: 'trainStarts', fmt: 'u32', data: Uint32Array.from(trainStarts)},
     {name: 'trainRailway', fmt: 'u8', data: Uint8Array.from(trainRailway)},
@@ -817,6 +912,10 @@ async function main(): Promise<void> {
   log(
     `  ${skippedTooFewStations} lines skipped (too few stations or too short)`,
   );
+  if (depthApplied.length > 0) {
+    log(`  ${depthApplied.length} lines given real depth from OSM:`);
+    for (const d of depthApplied) log(`      ${d}`);
+  }
   if (loopLines.length > 0) {
     log(
       `  ${loopLines.length} lines closed into rings: ${loopLines.join(', ')}`,

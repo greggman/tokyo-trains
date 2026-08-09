@@ -28,6 +28,6 @@
   // Deliberately does NOT glob ../tools: this config has the DOM lib, and pulling
   // tools/ in here would typecheck Node stream code against DOM types. Modules the
   // tests import directly are still checked transitively.
-  "include": ["**/*.ts", "../src/**/*.ts"],
+  "include": ["**/*.ts", "../src/**/*.ts", "../tools/lib/track-depth.ts"],
   "exclude": ["../node_modules"]
 }

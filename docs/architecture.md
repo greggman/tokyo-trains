@@ -173,9 +173,46 @@ that pass to declare a matching depth-stencil state. Omitting it on the transluc
 not a warning, it is a hard validation failure that renders nothing at all. `TRANSLUCENT_DEPTH`
 in renderer.ts is that declaration: no test, no write, ordering still by draw order.
 
-**Known gap:** carriages sit at ground level. Trains are positioned along 2D route polylines, so
-a train on the Oedo Line rides above the platform the x-ray shows 38 m down. Placing trains at
-platform level is M3, and inventing per-line depths for 147 railways would be fabricating data.
+**Past the ends of a line, the route is extrapolated, not clamped.** Most of a formation standing
+at a terminus lies beyond the last point of the polyline. Clamping piled those carriages onto one
+vertex, which also collapsed the heading — taken from two samples that had become the same point —
+and swung the tail of the train out sideways. `sampleRoute` now continues along the final segment's
+direction, choosing the nearest *distinct* vertex so a repeated endpoint cannot give a zero-length
+direction to follow. Height stays level past a terminus rather than sloping off into nothing.
+
+Measured across 57,874 carriage-to-carriage joints: 21 bends beyond 90° remain (0.036%), every one
+of them on a line containing a fold and none near a terminus.
+
+**Track height.** Routes carry a `routeY` per point, so a train arrives at the platform the x-ray
+draws rather than gliding over the station roof. N02 is flat — it says where a line runs, never
+how deep — so the heights come from OSM inside mapped complexes (`tools/lib/track-depth.ts`).
+Measured against the Shinjuku complex geometry:
+
+| line at Shinjuku | train | platform |
+| --- | --- | --- |
+| Oedo 新宿 E-27 | −38.5 m | −38.5 m |
+| Oedo 新宿西口 E-01 | −21.3 m | −22.0 m |
+| Marunouchi M-08 | −11.0 m | −11.0 m |
+| Keio | −15.1 m | −16.5 m |
+| JR / Odakyu | 0.0 m | 0.0 m |
+
+Three things this needed, each of which was wrong first:
+
+- **Platforms outrank track.** OSM tags the Oedo Line's *rails* at Shinjuku as level −4 and its
+  *platform* as level −7. A route follows the rail alignment, so nearest-hint always picked the
+  rails and put trains 16 m above where they stop. Platform hints now win within range regardless
+  of distance.
+- **Exact line-name matches outrank prefixes.** 京王 is a prefix of 京王新, and the Keio Line and
+  the Keio New Line sit 11 m apart at Shinjuku; substring matching put Keio trains on the New
+  Line's platform. `matchDepthHints` prefers an exact normalised match and only falls back.
+- **Height ramps back to the surface** over 900 m of arc once coverage runs out, so a train is
+  visibly descending on approach instead of dropping through the floor.
+
+Coverage is deliberately partial and evidence-led: under 5% of stops network-wide have a depth,
+and a line sits at ground level unless something says otherwise. Overpass returns whole
+relations, so neighbouring stations on a mapped line come along and get real levels too — a
+bonus rather than a leak, but it is why the coverage test bounds a *proportion* rather than a
+radius.
 
 **Network-tier specifics**
 

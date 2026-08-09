@@ -263,7 +263,8 @@ export class Renderer {
 
     this.trainCapacity = Math.max(capacity, 1);
     this.trainBuffer = this.device.createBuffer({
-      size: this.trainCapacity * 16,
+      // Two vec4 per train; see trains.wgsl.
+      size: this.trainCapacity * 32,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     this.trainBind = this.device.createBindGroup({
@@ -329,7 +330,8 @@ export class Renderer {
 
     this.carCapacity = Math.max(capacity, 1);
     this.carBuffer = this.device.createBuffer({
-      size: this.carCapacity * 32,
+      // Three vec4 per carriage; see cars.wgsl.
+      size: this.carCapacity * 48,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     this.carBind = this.device.createBindGroup({
@@ -341,7 +343,7 @@ export class Renderer {
     });
   }
 
-  /** Two vec4 per car; see cars.wgsl for the layout. */
+  /** Three vec4 per car; see cars.wgsl for the layout. */
   updateCars(data: F32, count: number): void {
     this.carCount = Math.min(count, this.carCapacity);
     if (this.carCount === 0 || !this.carBuffer) return;
@@ -350,11 +352,11 @@ export class Renderer {
       0,
       data.buffer,
       data.byteOffset,
-      this.carCount * 32,
+      this.carCount * 48,
     );
   }
 
-  /** `data` is vec4 per train: x, z, packed colour, dwelling flag. */
+  /** Two vec4 per train; see trains.wgsl for the layout. */
   updateTrains(data: F32, count: number): void {
     this.trainCount = Math.min(count, this.trainCapacity);
     if (this.trainCount === 0) return;
@@ -363,7 +365,7 @@ export class Renderer {
       0,
       data.buffer,
       data.byteOffset,
-      this.trainCount * 16,
+      this.trainCount * 32,
     );
   }
 

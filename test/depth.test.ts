@@ -1,0 +1,186 @@
+/**
+ * Track height is the difference between a train arriving at the platform the
+ * x-ray draws and gliding over the roof of the station, so it is asserted
+ * against the complex geometry rather than eyeballed.
+ */
+import {test, describe} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
+import {join, dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {parseStn} from '../src/assets/stn.ts';
+import {Network, type TimetableManifest} from '../src/transit/trains.ts';
+import {lineKey, matchDepthHints} from '../tools/lib/track-depth.ts';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const TIMETABLES = join(ROOT, 'assets', 'timetables.stn');
+const COMPLEX = join(ROOT, 'assets', 'complex-shinjuku.stn');
+const ready = existsSync(TIMETABLES) && existsSync(COMPLEX);
+
+describe('line-name normalisation', () => {
+  test('the same line survives either source spelling', () => {
+    assert.equal(lineKey('都営地下鉄大江戸線'), lineKey('12号線大江戸線'));
+    assert.equal(lineKey('東京メトロ丸ノ内線'), lineKey('4号線丸ノ内線'));
+    assert.equal(lineKey('京王電鉄京王線'), lineKey('京王線'));
+  });
+
+  test('the Keio Line and the Keio New Line stay apart', () => {
+    // 京王 is a prefix of 京王新, and they sit 11 m apart at Shinjuku. Matching
+    // on substring alone put Keio trains on the New Line's platform.
+    assert.notEqual(lineKey('京王線'), lineKey('京王新線'));
+
+    const hints = new Map([
+      ['京王電鉄京王線', [{x: 0, z: 0, y: -16.5, priority: 1}]],
+      ['京王新線', [{x: 0, z: 0, y: -27.5, priority: 1}]],
+    ]);
+    assert.deepEqual(
+      matchDepthHints(hints, '京王線').map(h => h.y),
+      [-16.5],
+      'an exact match must win over a prefix one',
+    );
+    assert.deepEqual(
+      matchDepthHints(hints, '京王新線').map(h => h.y),
+      [-27.5],
+    );
+  });
+
+  test('an unknown line simply gets no hints', () => {
+    const hints = new Map([
+      ['京王新線', [{x: 0, z: 0, y: -27.5, priority: 1}]],
+    ]);
+    assert.deepEqual(matchDepthHints(hints, '架空線'), []);
+  });
+});
+
+describe(
+  'trains meet their platforms',
+  {skip: ready ? false : 'run `npm run assets`'},
+  () => {
+    const load = async (path: string) => {
+      const buf = await readFile(path);
+      return buf.buffer.slice(
+        buf.byteOffset,
+        buf.byteOffset + buf.byteLength,
+      ) as ArrayBuffer;
+    };
+
+    test('depth at Shinjuku matches the x-ray, operator by operator', async () => {
+      const network = new Network(
+        parseStn<TimetableManifest>(await load(TIMETABLES)),
+      );
+      const complex = parseStn<{
+        parts: Array<{subArea: string; category: string; maxY: number}>;
+      }>(await load(COMPLEX));
+
+      const platform = new Map(
+        complex.manifest.parts
+          .filter(p => p.category === 'platform')
+          .map(p => [p.subArea, p.maxY]),
+      );
+
+      const cases: Array<[string, string, string, number]> = [
+        // line label, station, complex sub-area, tolerance in metres
+        ['大江戸線', '新宿', 'toei-oedo', 1],
+        ['大江戸線', '新宿西口', 'toei-oedo-nishiguchi', 2],
+        ['4号線丸ノ内線', '新宿', 'metro-marunouchi', 1],
+        ['京王線', '新宿', 'keio', 3],
+        ['山手線', '新宿', 'jr', 1],
+        ['小田原線', '新宿', 'odakyu', 2],
+      ];
+
+      const out = {x: 0, y: 0, z: 0};
+      for (const [label, station, subArea, tolerance] of cases) {
+        const index = network.manifest.railways.findIndex(
+          r => r.label === label,
+        );
+        assert.ok(index >= 0, `${label} is missing`);
+        const stop = network.manifest.railways[index]!.stations.find(
+          s => s.title === station,
+        );
+        assert.ok(stop, `${label} does not call at ${station}`);
+
+        network.sampleAt(index, stop.arc, out);
+        const expected = platform.get(subArea);
+        assert.ok(expected !== undefined, `no platform for ${subArea}`);
+        assert.ok(
+          Math.abs(out.y - expected) <= tolerance,
+          `${label} at ${station}: train ${out.y.toFixed(1)} m vs platform ` +
+            `${expected.toFixed(1)} m`,
+        );
+      }
+    });
+
+    test('the deepest line really is the Oedo Line', async () => {
+      const network = new Network(
+        parseStn<TimetableManifest>(await load(TIMETABLES)),
+      );
+      const out = {x: 0, y: 0, z: 0};
+      let deepest = 0;
+      let deepestLabel = '';
+      for (const [i, railway] of network.manifest.railways.entries()) {
+        if (!railway.hasService) continue;
+        for (const stop of railway.stations) {
+          network.sampleAt(i, stop.arc, out);
+          if (out.y < deepest) {
+            deepest = out.y;
+            deepestLabel = railway.label;
+          }
+        }
+      }
+      assert.ok(
+        deepestLabel.includes('大江戸'),
+        `deepest station is on ${deepestLabel} at ${deepest.toFixed(1)} m`,
+      );
+      assert.ok(deepest < -35, `only ${deepest.toFixed(1)} m down`);
+    });
+
+    test('only lines with real evidence get a depth', async () => {
+      const network = new Network(
+        parseStn<TimetableManifest>(await load(TIMETABLES)),
+      );
+      const out = {x: 0, y: 0, z: 0};
+
+      let below = 0;
+      let total = 0;
+      let deepest = 0;
+      const linesWithDepth = new Set<string>();
+
+      for (const [i, railway] of network.manifest.railways.entries()) {
+        if (!railway.hasService) continue;
+        for (const stop of railway.stations) {
+          network.sampleAt(i, stop.arc, out);
+          total++;
+          if (out.y < -0.5) {
+            below++;
+            linesWithDepth.add(railway.label);
+          }
+          deepest = Math.min(deepest, out.y);
+        }
+      }
+
+      // Depth comes from OSM, and OSM has been fetched for one complex. Overpass
+      // returns whole relations, so neighbouring stations on the same line come
+      // along too and legitimately get real levels — but the overwhelming
+      // majority of a 147-line network must still be at ground level, or
+      // something is inventing depth.
+      assert.ok(
+        below / total < 0.05,
+        `${((below / total) * 100).toFixed(1)}% of stops are underground; ` +
+          'depth should be the rare, evidenced case',
+      );
+      assert.ok(below > 10, `only ${below} stops got a depth at all`);
+
+      // Every line that went below ground must be one OSM actually mapped.
+      for (const label of linesWithDepth) {
+        assert.ok(
+          /大江戸|丸ノ内|新宿線|京王|副都心|小田原/.test(label),
+          `${label} got a depth with no mapped complex to justify it`,
+        );
+      }
+
+      // Nothing deeper than the deepest thing in Tokyo, by a wide margin.
+      assert.ok(deepest > -60, `something reached ${deepest.toFixed(1)} m`);
+    });
+  },
+);
