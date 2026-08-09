@@ -17,11 +17,12 @@
     "lint": "gts lint",
     "fix": "gts fix",
     "typecheck": "tsc -p tsconfig.json && tsc -p tools/tsconfig.json && tsc -p test/tsconfig.json",
-    "test": "node --test test/**/*.test.ts",
+    "test": "node --test test/*.test.ts",
     "build:basemap": "node tools/build-basemap.ts",
     "assets": "npm run build:basemap && npm run build:timetable && npm run build:complex",
     "fetch:osm": "node tools/fetch-osm.ts",
-    "build:complex": "node tools/build-complex.ts"
+    "build:complex": "node tools/build-complex.ts",
+    "dist": "node tools/dist.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

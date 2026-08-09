@@ -1,0 +1,109 @@
+# Build the viewer and publish it to GitHub Pages.
+#
+# The generated .stn assets are committed (see .gitignore), so this job never
+# touches MLIT, Overpass or ODPT. Fetching ~350 MB from free public open-data
+# services on every push would be slow, fragile — Overpass rate-limits — and
+# impolite. Refreshing the data is a deliberate local step:
+#
+#     npm run fetch && npm run assets && git commit assets/
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Lets you redeploy from the Actions tab without an empty commit.
+  workflow_dispatch:
+
+# Allow the deploy job to mint an id-token for the Pages deployment.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never let two deployments race. In-progress runs finish rather than being
+# cancelled, so a half-uploaded artifact can't become the live site.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  # Puppeteer is only used by the local screenshot harness, which does not run
+  # here. Without this, `npm ci` downloads a ~150 MB browser for nothing.
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      # Covers the geometry, the timetable model and the camera maths. The tests
+      # read assets/, which is why committing them keeps CI meaningful rather
+      # than skipping half the suite.
+      - name: Test
+        run: npm test
+
+      # `npm test` runs under POSIX sh here and zsh locally. A `**` glob expands
+      # in zsh and not in sh, so a script that works on a laptop can silently run
+      # zero tests in CI and still report success. Assert the count is real.
+      - name: Assert the tests actually ran
+        run: |
+          set -euo pipefail
+          count=$(npm test 2>&1 | sed -n 's/^. tests \([0-9]*\)$/\1/p' | tail -1)
+          echo "test count: ${count:-0}"
+          test "${count:-0}" -ge 40
+
+      - name: Assemble dist/
+        run: npm run dist
+
+      - name: Fail if an asset is missing
+        run: |
+          set -euo pipefail
+          for f in index.html build/main.js assets/basemap.stn \
+                   assets/timetables.stn assets/complex-shinjuku.stn; do
+            test -s "dist/$f" || { echo "missing or empty: dist/$f"; exit 1; }
+          done
+          echo "dist/ contents:"
+          find dist -type f | sort
+
+      - name: Reject absolute asset paths
+        run: |
+          set -euo pipefail
+          # A leading slash breaks a project site served from /<repo>/, and the
+          # symptom is a blank page with a 404 in the console — easy to ship by
+          # accident, so check rather than remember.
+          if grep -RnE '"/(assets|build)/' dist/index.html dist/build/main.js; then
+            echo "found root-relative paths; use ./ so the site works under /<repo>/"
+            exit 1
+          fi
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    # Pull requests build and are checked, but only main is published.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

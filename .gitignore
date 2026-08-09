@@ -6,8 +6,15 @@ build/
 # See docs/data-sources.md §7 for the layout and why raw/ is disposable.
 data/raw/
 
-# Generated asset bundles — rebuild with `npm run assets`.
-assets/
+# Generated asset bundles are COMMITTED, not ignored.
+#
+# They are 5 MB, they change only when the upstream open data does (roughly
+# yearly), and committing them means a clone runs without first pulling ~350 MB
+# from MLIT, Overpass and ODPT. It also keeps CI from hammering those free
+# services on every push. Refresh with `npm run fetch && npm run assets`.
+
+# Assembled site output.
+dist/
 
 # Local secrets. ODPT works without a key against the public endpoint;
 # this is only for the approved-account base URL.

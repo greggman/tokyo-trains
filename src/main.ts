@@ -260,9 +260,12 @@ async function main(): Promise<void> {
   }
 
   const [basemapFile, timetableFile, complexFile] = await Promise.all([
-    loadStn<BasemapManifest>('/assets/basemap.stn'),
-    loadStn<TimetableManifest>('/assets/timetables.stn'),
-    loadStn<ComplexManifest>('/assets/complex-shinjuku.stn'),
+    // Document-relative, not root-relative: GitHub Pages serves a project site
+    // from /<repo>/, so a leading slash would look for the assets at the domain
+    // root and 404. Relative paths work at any base.
+    loadStn<BasemapManifest>('./assets/basemap.stn'),
+    loadStn<TimetableManifest>('./assets/timetables.stn'),
+    loadStn<ComplexManifest>('./assets/complex-shinjuku.stn'),
   ]);
 
   const network = new Network(timetableFile);

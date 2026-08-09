@@ -43,7 +43,8 @@ is fully resumable — already-downloaded files are skipped.
 | Script | Does |
 | --- | --- |
 | `npm run dev` | esbuild dev server on :8080, rebuilds on save |
-| `npm run build` | Minified production bundle to `build/` |
+| `npm run build` | Bundle to `build/` for the dev server |
+| `npm run dist` | Assemble the publishable site into `dist/` |
 | `npm run fetch` | All three fetchers below |
 | `npm run fetch:odpt` | Timetables, stations, calendars, live trains |
 | `npm run fetch:n02` | Every rail line and station in Japan |
@@ -57,9 +58,40 @@ is fully resumable — already-downloaded files are skipped.
 | `npm run lint` / `npm run fix` | gts |
 | `npm test` | Node test runner |
 
+## Deploying
+
+`.github/workflows/pages.yml` builds and publishes to GitHub Pages on every push to
+`main`; pull requests run the same checks without deploying.
+
+**One-time setup:** in the repository's *Settings → Pages*, set **Source** to
+**GitHub Actions**. The workflow uses the first-party `upload-pages-artifact` /
+`deploy-pages` actions rather than pushing to a `gh-pages` branch — no third-party
+action, no build output in git history. If you would rather have a real `gh-pages`
+branch, that is a swap of the final step.
+
+The site is served from `https://<user>.github.io/<repo>/`, so **every path in the page
+is document-relative**. A leading `/` would resolve against the domain root and 404;
+the workflow greps for that and fails the build, because the symptom is a blank page
+with only a console error.
+
+Build it locally exactly as CI does:
+
+```sh
+npm run dist        # -> dist/, ready to serve from any base path
+```
+
 ## Data
 
 Everything is open data and nothing needs credentials today.
+
+**The generated `assets/*.stn` files are committed** (5 MB). They change only when the
+upstream open data does — roughly yearly — and committing them means a clone runs
+without first pulling ~350 MB from MLIT, Overpass and ODPT, and CI never hammers those
+free services. Refresh them deliberately:
+
+```sh
+npm run fetch && npm run assets && git add assets/
+```
 
 **ODPT** (timetables) is fetched from the public CC BY 4.0 endpoint
 `api-public.odpt.org/api/v4`, which currently serves **Toei only** — six railways

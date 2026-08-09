@@ -1,0 +1,74 @@
+import {
+  STN_MAGIC,
+  BYTES_PER_ELEMENT,
+  type ChunkDescriptor,
+} from './stn-format.ts';
+
+export interface StnFile<M> {
+  manifest: M;
+  chunk(name: string): DataView;
+  f32(name: string): Float32Array;
+  u32(name: string): Uint32Array;
+  u16(name: string): Uint16Array;
+  u8(name: string): Uint8Array;
+}
+
+const align4 = (n: number) => (n + 3) & ~3;
+
+export function parseStn<M>(buffer: ArrayBuffer): StnFile<M> {
+  const head = new DataView(buffer);
+  const magic = String.fromCharCode(
+    head.getUint8(0),
+    head.getUint8(1),
+    head.getUint8(2),
+    head.getUint8(3),
+  );
+  if (magic !== STN_MAGIC) throw new Error(`not a .stn file (magic "${magic}")`);
+
+  const jsonLength = head.getUint32(8, true);
+  const manifest = JSON.parse(
+    new TextDecoder().decode(new Uint8Array(buffer, 12, jsonLength)),
+  ) as M & {chunks: ChunkDescriptor[]};
+
+  const base = 12 + align4(jsonLength);
+  const byName = new Map(manifest.chunks.map(c => [c.name, c]));
+
+  const find = (name: string): ChunkDescriptor => {
+    const c = byName.get(name);
+    if (!c) throw new Error(`.stn has no chunk "${name}"`);
+    return c;
+  };
+
+  // Typed-array views need their element alignment; chunks are 4-byte aligned, so
+  // f64 would need care but u8/u16/u32/f32 are all safe here.
+  const view = <T>(
+    name: string,
+    ctor: new (b: ArrayBuffer, o: number, l: number) => T,
+    perElement: number,
+  ): T => {
+    const c = find(name);
+    return new ctor(buffer, base + c.byteOffset, (c.count * BYTES_PER_ELEMENT[c.fmt]) / perElement);
+  };
+
+  return {
+    manifest,
+    chunk(name) {
+      const c = find(name);
+      return new DataView(
+        buffer,
+        base + c.byteOffset,
+        c.count * BYTES_PER_ELEMENT[c.fmt],
+      );
+    },
+    f32: name => view(name, Float32Array, 4),
+    u32: name => view(name, Uint32Array, 4),
+    u16: name => view(name, Uint16Array, 2),
+    u8: name => view(name, Uint8Array, 1),
+  };
+}
+
+export async function loadStn<M>(url: string): Promise<StnFile<M>> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return parseStn<M>(await res.arrayBuffer());
+}
