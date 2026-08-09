@@ -87,6 +87,21 @@ export interface TrainPose {
   railway: number;
 }
 
+/** One fabricated service, expanded just enough to index into. */
+interface SyntheticEntry {
+  railway: number;
+  departures: Float64Array;
+  /** Per direction: arrival and departure offsets per stop, and stop order. */
+  dirs: Array<{
+    arrive: Float64Array;
+    depart: Float64Array;
+    station: Uint16Array;
+  }>;
+  tripSec: number;
+  /** First virtual train index for this railway. */
+  base: number;
+}
+
 export class Network {
   readonly manifest: TimetableManifest;
 
@@ -117,19 +132,7 @@ export class Network {
    * the whole set in service at time t is a contiguous slice of the departure
    * list — a binary search rather than a scan over tens of thousands of trains.
    */
-  private readonly synthetic: Array<{
-    railway: number;
-    departures: Float64Array;
-    /** Per direction: arrival and departure offsets per stop, and stop order. */
-    dirs: Array<{
-      arrive: Float64Array;
-      depart: Float64Array;
-      station: Uint16Array;
-    }>;
-    tripSec: number;
-    /** First virtual train index for this railway. */
-    base: number;
-  }> = [];
+  private readonly synthetic: SyntheticEntry[] = [];
 
   private readonly realTrainCount: number;
   private readonly totalTrainCount: number;
@@ -272,11 +275,9 @@ export class Network {
   }
 
   /** Decompose a virtual train index into its synthetic service. */
-  private resolveSynthetic(train: number): {
-    entry: (typeof this.synthetic)[number];
-    dir: number;
-    departure: number;
-  } | null {
+  private resolveSynthetic(
+    train: number,
+  ): {entry: SyntheticEntry; dir: number; departure: number} | null {
     // Few enough railways that a linear scan beats the indirection of a search.
     for (const entry of this.synthetic) {
       const span = entry.departures.length * 2;

@@ -22,7 +22,8 @@
     "assets": "npm run build:basemap && npm run build:timetable && npm run build:complex",
     "fetch:osm": "node tools/fetch-osm.ts",
     "build:complex": "node tools/build-complex.ts",
-    "dist": "node tools/dist.ts"
+    "dist": "node tools/dist.ts",
+    "check": "npm run typecheck && npm run lint && npm test"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

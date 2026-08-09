@@ -7,6 +7,7 @@
  * creation, per-frame uniform upload, one draw call per pass) are where it will
  * be extracted once the second backend actually exists and can argue back.
  */
+import type {F32, U32} from '../assets/stn.ts';
 import linesWgsl from './shaders/lines.wgsl';
 import trainsWgsl from './shaders/trains.wgsl';
 import xrayWgsl from './shaders/xray.wgsl';
@@ -31,27 +32,27 @@ export interface ComplexPart {
 }
 
 export interface ComplexGeometry {
-  positions: Float32Array;
-  normals: Float32Array;
-  indices: Uint32Array;
+  positions: F32;
+  normals: F32;
+  indices: U32;
   parts: ComplexPart[];
   /** Per part: linear rgb + unused alpha slot. */
-  partColors: Float32Array;
+  partColors: F32;
   /** Per part: baseAlpha, fresnelPower, fresnelAmount, emphasis. */
-  partParams: Float32Array;
+  partParams: F32;
 }
 
 export interface LineGeometry {
   /** Interleaved ENU x,z. */
-  points: Float32Array;
+  points: F32;
   /** Index of the first point of each segment. */
-  segments: Uint32Array;
+  segments: U32;
   /** Style index per segment. */
-  segmentStyle: Uint32Array;
+  segmentStyle: U32;
   /** Per style: linear rgb + alpha. */
-  styleColors: Float32Array;
+  styleColors: F32;
   /** Per style: width in pixels. */
-  styleWidths: Float32Array;
+  styleWidths: F32;
 }
 
 export class Renderer {
@@ -60,13 +61,13 @@ export class Renderer {
   private readonly format: GPUTextureFormat;
 
   private readonly cameraBuffer: GPUBuffer;
-  private readonly cameraData = new Float32Array(CAMERA_BYTES / 4);
+  private readonly cameraData: F32 = new Float32Array(CAMERA_BYTES / 4);
 
   private linePipeline!: GPURenderPipeline;
   private lineBind!: GPUBindGroup;
   private segmentCount = 0;
   private highlightBuffer?: GPUBuffer;
-  private highlightData = new Float32Array(0);
+  private highlightData: F32 = new Float32Array(0);
 
   /** Seconds since load, for time-varying effects like the legend pulse. */
   time = 0;
@@ -83,11 +84,14 @@ export class Renderer {
   private xrayNormal?: GPUBuffer;
   private xrayIndex?: GPUBuffer;
   private xrayParts?: GPUBuffer;
-  private xrayPartData?: Float32Array;
+  private xrayPartData?: F32;
   private complexParts: ComplexPart[] = [];
 
   private compositePipeline?: GPURenderPipeline;
-  private compositeBind?: GPUBindGroup;
+  // Explicitly `| undefined` rather than optional: exactOptionalPropertyTypes
+  // forbids assigning undefined to an optional property, and this is cleared
+  // whenever the render targets are resized.
+  private compositeBind: GPUBindGroup | undefined;
   private accumTexture?: GPUTexture;
   private revealTexture?: GPUTexture;
   private targetWidth = 0;
@@ -132,12 +136,12 @@ export class Renderer {
     return new Renderer(device, context, format);
   }
 
-  private storage(data: ArrayBufferView): GPUBuffer {
+  private storage(data: F32 | U32): GPUBuffer {
     const buffer = this.device.createBuffer({
       size: Math.max(data.byteLength, 4),
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-    this.device.queue.writeBuffer(buffer, 0, data as BufferSource);
+    this.device.queue.writeBuffer(buffer, 0, data);
     return buffer;
   }
 
@@ -242,7 +246,7 @@ export class Renderer {
   }
 
   /** `data` is vec4 per train: x, z, packed colour, dwelling flag. */
-  updateTrains(data: Float32Array, count: number): void {
+  updateTrains(data: F32, count: number): void {
     this.trainCount = Math.min(count, this.trainCapacity);
     if (this.trainCount === 0) return;
     this.device.queue.writeBuffer(
@@ -350,7 +354,7 @@ export class Renderer {
   }
 
   /** Rewrite per-part colour and emphasis without rebuilding any geometry. */
-  updateComplexStyles(colors: Float32Array, params: Float32Array): void {
+  updateComplexStyles(colors: F32, params: F32): void {
     const data = this.xrayPartData;
     if (!data) return;
     const count = this.complexParts.length;
@@ -367,7 +371,7 @@ export class Renderer {
     if (this.xrayParts) this.device.queue.writeBuffer(this.xrayParts, 0, data);
   }
 
-  private vertexBuffer(data: Float32Array): GPUBuffer {
+  private vertexBuffer(data: F32): GPUBuffer {
     const buffer = this.device.createBuffer({
       size: Math.max(data.byteLength, 4),
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,

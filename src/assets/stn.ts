@@ -4,13 +4,27 @@ import {
   type ChunkDescriptor,
 } from './stn-format.ts';
 
+/**
+ * Typed-array views over a plain ArrayBuffer.
+ *
+ * TypeScript 5.7 made typed arrays generic over their backing buffer, so a bare
+ * `Float32Array` now means `Float32Array<ArrayBufferLike>` — which includes
+ * `SharedArrayBuffer` and is therefore rejected by WebGPU's `writeBuffer`. These
+ * views are always built over a real ArrayBuffer, so say so once here rather than
+ * casting at every GPU upload.
+ */
+export type F32 = Float32Array<ArrayBuffer>;
+export type U32 = Uint32Array<ArrayBuffer>;
+export type U16 = Uint16Array<ArrayBuffer>;
+export type U8 = Uint8Array<ArrayBuffer>;
+
 export interface StnFile<M> {
   manifest: M;
   chunk(name: string): DataView;
-  f32(name: string): Float32Array;
-  u32(name: string): Uint32Array;
-  u16(name: string): Uint16Array;
-  u8(name: string): Uint8Array;
+  f32(name: string): F32;
+  u32(name: string): U32;
+  u16(name: string): U16;
+  u8(name: string): U8;
 }
 
 const align4 = (n: number) => (n + 3) & ~3;

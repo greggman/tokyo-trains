@@ -1,7 +1,7 @@
 /**
  * M1 — the network view. See PLAN.md §5.
  */
-import {loadStn} from './assets/stn.ts';
+import {loadStn, type F32, type U32} from './assets/stn.ts';
 import type {BasemapManifest} from './assets/stn-format.ts';
 import {
   Renderer,
@@ -87,12 +87,12 @@ interface ComplexManifest {
 
 function buildComplexGeometry(file: {
   manifest: ComplexManifest;
-  f32(name: string): Float32Array;
-  u32(name: string): Uint32Array;
+  f32(name: string): F32;
+  u32(name: string): U32;
 }): ComplexGeometry {
   const parts = file.manifest.parts;
-  const partColors = new Float32Array(parts.length * 4);
-  const partParams = new Float32Array(parts.length * 4);
+  const partColors: F32 = new Float32Array(parts.length * 4);
+  const partParams: F32 = new Float32Array(parts.length * 4);
 
   for (let i = 0; i < parts.length; i++) {
     const style = XRAY_STYLE[parts[i]!.category] ?? {
@@ -178,7 +178,7 @@ function buildLineGeometry(
   }
 
   const totalPoints = basemap.points.length / 2 + routes.points.length / 2;
-  const points = new Float32Array(totalPoints * 2);
+  const points: F32 = new Float32Array(totalPoints * 2);
   points.set(basemap.points, 0);
   points.set(routes.points, basemap.points.length);
   const routePointOffset = basemap.points.length / 2;
@@ -217,13 +217,29 @@ function buildLineGeometry(
   return {
     geometry: {
       points,
-      segments: Uint32Array.from(segments),
-      segmentStyle: Uint32Array.from(segmentStyle),
-      styleColors: Float32Array.from(styleColors),
-      styleWidths: Float32Array.from(styleWidths),
+      segments: toU32(segments),
+      segmentStyle: toU32(segmentStyle),
+      styleColors: toF32(styleColors),
+      styleWidths: toF32(styleWidths),
     },
     legend,
   };
+}
+
+/**
+ * `Float32Array.from(...)` is typed `Float32Array<ArrayBufferLike>`, which WebGPU
+ * will not accept; constructing by length and filling keeps the buffer concrete.
+ */
+function toF32(values: number[]): F32 {
+  const out: F32 = new Float32Array(values.length);
+  out.set(values);
+  return out;
+}
+
+function toU32(values: number[]): U32 {
+  const out: U32 = new Uint32Array(values.length);
+  out.set(values);
+  return out;
 }
 
 /** Pack a linear colour into a float whose bits the shader unpacks as rgb8. */
@@ -374,7 +390,7 @@ async function main(): Promise<void> {
   );
 
   // --- Frame loop ------------------------------------------------------------
-  const instanceData = new Float32Array(network.trainCount * 4);
+  const instanceData: F32 = new Float32Array(network.trainCount * 4);
   const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
   const active: number[] = [];
   const railwayColors = timetableFile.manifest.railways.map(r =>

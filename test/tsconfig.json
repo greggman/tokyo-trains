@@ -3,6 +3,13 @@
 {
   "extends": "../node_modules/gts/tsconfig-google.json",
   "compilerOptions": {
+    // gts's base config sets `composite: true`, which implies incremental and
+    // caches results in a .tsbuildinfo. Combined with `noEmit` that cache
+    // replayed a stale success: a real type error reproduced on a cold run and
+    // then vanished on the next one, so local typechecking silently disagreed
+    // with CI. A few seconds of rechecking is worth a gate that can be trusted.
+    "composite": false,
+    "incremental": false,
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "nodenext",
