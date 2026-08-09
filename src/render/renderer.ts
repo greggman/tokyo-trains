@@ -65,6 +65,11 @@ export class Renderer {
   private linePipeline!: GPURenderPipeline;
   private lineBind!: GPUBindGroup;
   private segmentCount = 0;
+  private highlightBuffer?: GPUBuffer;
+  private highlightData = new Float32Array(0);
+
+  /** Seconds since load, for time-varying effects like the legend pulse. */
+  time = 0;
 
   private trainPipeline!: GPURenderPipeline;
   private trainBind!: GPUBindGroup;
@@ -167,6 +172,13 @@ export class Renderer {
     }
 
     this.segmentCount = geometry.segments.length;
+    this.highlightData = new Float32Array(styleCount);
+    this.highlightBuffer = this.device.createBuffer({
+      size: Math.max(this.highlightData.byteLength, 4),
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    this.device.queue.writeBuffer(this.highlightBuffer, 0, this.highlightData);
+
     this.lineBind = this.device.createBindGroup({
       layout: this.linePipeline.getBindGroupLayout(0),
       entries: [
@@ -175,8 +187,19 @@ export class Renderer {
         {binding: 2, resource: {buffer: this.storage(geometry.segments)}},
         {binding: 3, resource: {buffer: this.storage(geometry.segmentStyle)}},
         {binding: 4, resource: {buffer: this.storage(styleData)}},
+        {binding: 5, resource: {buffer: this.highlightBuffer}},
       ],
     });
+  }
+
+  /** Highlight a set of line styles; pass an empty set to clear. */
+  setHighlightedStyles(styles: Iterable<number>): void {
+    if (!this.highlightBuffer) return;
+    this.highlightData.fill(0);
+    for (const i of styles) {
+      if (i >= 0 && i < this.highlightData.length) this.highlightData[i] = 1;
+    }
+    this.device.queue.writeBuffer(this.highlightBuffer, 0, this.highlightData);
   }
 
   private max1(n: number): number {
@@ -391,6 +414,7 @@ export class Renderer {
       this.cameraData[21] = eye[1]!;
       this.cameraData[22] = eye[2]!;
     }
+    this.cameraData[23] = this.time;
     this.device.queue.writeBuffer(this.cameraBuffer, 0, this.cameraData);
 
     const drawComplex =

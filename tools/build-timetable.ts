@@ -133,6 +133,38 @@ async function main(): Promise<void> {
     ),
   ) as {features: Feature[]};
 
+  /**
+   * Split a lon/lat line into the runs that lie inside the view, projecting as we
+   * go and carrying one point of overshoot at each end so track reaches the
+   * boundary instead of stopping short of it.
+   */
+  const clipRun = (coords: number[][]): Float32Array[] => {
+    const runs: Float32Array[] = [];
+    let start = -1;
+    const emit = (from: number, to: number) => {
+      const lo = Math.max(0, from - 1);
+      const hi = Math.min(coords.length - 1, to + 1);
+      if (hi - lo + 1 < 2) return;
+      const out = new Float32Array((hi - lo + 1) * 2);
+      for (let i = lo; i <= hi; i++) {
+        const e = geoToEnu(coords[i]![1]!, coords[i]![0]!);
+        out[(i - lo) * 2] = e.x;
+        out[(i - lo) * 2 + 1] = e.z;
+      }
+      runs.push(out);
+    };
+    for (let i = 0; i < coords.length; i++) {
+      const ok = inView(coords[i]![0]!, coords[i]![1]!);
+      if (ok && start < 0) start = i;
+      else if (!ok && start >= 0) {
+        emit(start, i - 1);
+        start = -1;
+      }
+    }
+    if (start >= 0) emit(start, coords.length - 1);
+    return runs;
+  };
+
   const inView = (lon: number, lat: number) =>
     lat >= VIEW.minLat &&
     lat <= VIEW.maxLat &&
@@ -150,15 +182,14 @@ async function main(): Promise<void> {
       f.properties['N02_004'] ?? '',
       f.properties['N02_003'] ?? '',
     );
-    const flat = new Float32Array(coords.length * 2);
-    for (let i = 0; i < coords.length; i++) {
-      const e = geoToEnu(coords[i]![1]!, coords[i]![0]!);
-      flat[i * 2] = e.x;
-      flat[i * 2 + 1] = e.z;
-    }
-    const bucket = segmentsByKey.get(key);
-    if (bucket) bucket.push(flat);
-    else segmentsByKey.set(key, [flat]);
+    // Clip to the view rather than keeping whole features. N02 lines run the
+    // length of the country: 東北線 reaches Aomori, and an unclipped route is
+    // 478 km long. That produced a 9.5-hour synthetic trip, which in turn left
+    // nearly every departure simultaneously in service — hundreds of trains
+    // stacked on one corridor.
+    const bucket = segmentsByKey.get(key) ?? [];
+    for (const run of clipRun(coords)) bucket.push(run);
+    if (bucket.length > 0) segmentsByKey.set(key, bucket);
   }
 
   /** N02 models a station as a LineString along its platform; take the midpoint. */
@@ -173,6 +204,11 @@ async function main(): Promise<void> {
     if (f.geometry.type !== 'LineString') continue;
     const coords = f.geometry.coordinates;
     if (!coords.some(c => inView(c[0]!, c[1]!))) continue;
+
+    // Station centroid must itself be in view, or a line clipped at the boundary
+    // still picks up stations far outside it.
+    const midpoint = coords[coords.length >> 1]!;
+    if (!inView(midpoint[0]!, midpoint[1]!)) continue;
 
     let sx = 0;
     let sz = 0;
@@ -207,6 +243,7 @@ async function main(): Promise<void> {
 
   interface RailwayOut {
     id: string;
+    isLoop: boolean;
     label: string;
     labelEn: string;
     operator: string;
@@ -214,6 +251,10 @@ async function main(): Promise<void> {
     lengthM: number;
     /** True when the schedule is fabricated rather than published. */
     synthetic: boolean;
+    /** False when the running order could not be trusted; track only, no trains. */
+    hasService: boolean;
+    polylineStart: number;
+    polylineCount: number;
     stations: Array<{
       id: string;
       title: string;
@@ -231,6 +272,9 @@ async function main(): Promise<void> {
 
   let syntheticCount = 0;
   let skippedTooFewStations = 0;
+  const rejectedOrdering: string[] = [];
+  const loopLines: string[] = [];
+  const lineNameOf = (key: string) => key.split(' ').slice(1).join(' ') || key;
 
   for (const [key, segments] of [...segmentsByKey].sort()) {
     const n02Stations = stationsByKey.get(key) ?? [];
@@ -287,20 +331,72 @@ async function main(): Promise<void> {
       continue;
     }
 
+    // Is the recovered running order trustworthy?
+    //
+    // N02's "line" records are track corridors, not services. JR's trunk routes
+    // bundle several parallel alignments under one name, and the graph sweep then
+    // interleaves stations from opposite ends — 東北線 came out ordered
+    // ...御徒町, 与野, 秋葉原, さいたま新都心, 神田... and closed with a 97 km
+    // straight jump across Tokyo, which drew as a line that does not exist.
+    //
+    // A scrambled order always leaves at least one hop far larger than the rest,
+    // so compare the biggest hop against the median. When it fails we keep the
+    // track (the raw geometry is fine) and withhold the service, rather than
+    // inventing trains that run down a fictional alignment.
+    const hops: number[] = [];
+    for (let i = 1; i < route.stations.length; i++) {
+      hops.push(route.stations[i]!.arc - route.stations[i - 1]!.arc);
+    }
+    const sortedHops = [...hops].sort((a, b) => a - b);
+    const medianHop = sortedHops[sortedHops.length >> 1] ?? 1;
+    const maxHop = sortedHops[sortedHops.length - 1] ?? 0;
+    const orderingSuspect = maxHop > 3000 && maxHop > medianHop * 6;
+    if (orderingSuspect) {
+      rejectedOrdering.push(
+        `${lineNameOf(key)} (max hop ${(maxHop / 1000).toFixed(1)} km vs median ` +
+          `${(medianHop / 1000).toFixed(2)} km)`,
+      );
+    }
+
     const [operatorName, lineName] = key.split(' ');
     const id = join_?.railway ?? `n02:${key}`;
     const synthetic = !odptRailway;
-    if (synthetic) syntheticCount++;
+
+    if (synthetic && !orderingSuspect) syntheticCount++;
+
+    const hasService = !orderingSuspect;
 
     railwayIndex.set(id, railwayOut.length);
-    routeStarts.push(routePoints.length / 2);
-    for (let i = 0; i < route.points.length; i++) {
-      routePoints.push(route.points[i]!);
+    const polylineStart = routeStarts.length;
+
+    if (hasService) {
+      routeStarts.push(routePoints.length / 2);
+      for (let i = 0; i < route.points.length; i++) {
+        routePoints.push(route.points[i]!);
+      }
+      for (let i = 0; i < route.arcs.length; i++)
+        routeArcs.push(route.arcs[i]!);
+    } else {
+      // Raw clipped segments: correct track, no running order implied.
+      for (const seg of segments) {
+        routeStarts.push(routePoints.length / 2);
+        let arc = 0;
+        for (let i = 0; i < seg.length; i += 2) {
+          if (i > 0) {
+            arc += Math.hypot(seg[i]! - seg[i - 2]!, seg[i + 1]! - seg[i - 1]!);
+          }
+          routePoints.push(seg[i]!, seg[i + 1]!);
+          routeArcs.push(arc);
+        }
+      }
     }
-    for (let i = 0; i < route.arcs.length; i++) routeArcs.push(route.arcs[i]!);
+    const polylineCount = routeStarts.length - polylineStart;
+
+    if (route.isLoop) loopLines.push(lineNameOf(key));
 
     railwayOut.push({
       id,
+      isLoop: route.isLoop,
       label: odptRailway?.['odpt:railwayTitle']?.ja ?? lineName ?? key,
       labelEn: odptRailway?.['odpt:railwayTitle']?.en ?? '',
       operator: operatorName ?? '',
@@ -310,7 +406,10 @@ async function main(): Promise<void> {
           operatorColor(operatorName ?? ''),
       ),
       lengthM: route.lengthM,
-      synthetic,
+      synthetic: synthetic && hasService,
+      hasService,
+      polylineStart,
+      polylineCount,
       stations: route.stations.map((rs, i) => {
         const st = stationById.get(rs.id);
         return {
@@ -523,25 +622,26 @@ async function main(): Promise<void> {
         // Synthetic lines carry the parameters a train generator needs instead of
         // materialised trains: run times per inter-station hop, plus service span
         // and headway. See the SYNTHETIC block above for why.
-        service: r.synthetic
-          ? {
-              firstDepartSec: SYNTHETIC.firstDepartSec,
-              lastDepartSec: SYNTHETIC.lastDepartSec,
-              peakHeadwaySec: SYNTHETIC.peakHeadwaySec,
-              offPeakHeadwaySec: SYNTHETIC.offPeakHeadwaySec,
-              dwellSec: SYNTHETIC.dwellSec,
-              runSec: r.stations
-                .slice(1)
-                .map((st, i) =>
-                  Math.max(
-                    SYNTHETIC.minRunSec,
-                    Math.round(
-                      (st.arc - r.stations[i]!.arc) / SYNTHETIC.cruiseSpeed,
+        service:
+          r.synthetic && r.hasService
+            ? {
+                firstDepartSec: SYNTHETIC.firstDepartSec,
+                lastDepartSec: SYNTHETIC.lastDepartSec,
+                peakHeadwaySec: SYNTHETIC.peakHeadwaySec,
+                offPeakHeadwaySec: SYNTHETIC.offPeakHeadwaySec,
+                dwellSec: SYNTHETIC.dwellSec,
+                runSec: r.stations
+                  .slice(1)
+                  .map((st, i) =>
+                    Math.max(
+                      SYNTHETIC.minRunSec,
+                      Math.round(
+                        (st.arc - r.stations[i]!.arc) / SYNTHETIC.cruiseSpeed,
+                      ),
                     ),
                   ),
-                ),
-            }
-          : null,
+              }
+            : null,
       })),
       calendars: calendarIds,
       directions: directionIds,
@@ -558,9 +658,11 @@ async function main(): Promise<void> {
 
   log('');
   log(`Wrote ${outPath}`);
-  const published = railwayOut.length - syntheticCount;
+  const trackOnly = railwayOut.filter(r => !r.hasService).length;
+  const published = railwayOut.length - syntheticCount - trackOnly;
   log(
-    `  ${railwayOut.length} railways (${published} published, ${syntheticCount} synthetic)`,
+    `  ${railwayOut.length} railways: ${published} published, ` +
+      `${syntheticCount} synthetic, ${trackOnly} track-only`,
   );
   log(
     `  ${trainRailway.length} real trains, ${stopStation.length} stops, ${bytes(size)}`,
@@ -568,6 +670,11 @@ async function main(): Promise<void> {
   log(
     `  ${skippedTooFewStations} lines skipped (too few stations or too short)`,
   );
+  if (loopLines.length > 0) {
+    log(
+      `  ${loopLines.length} lines closed into rings: ${loopLines.join(', ')}`,
+    );
+  }
   if (skippedUnknownStation > 0) {
     log(
       `  ${skippedUnknownStation} trains skipped (station not in route order)`,

@@ -452,6 +452,31 @@ it deserves.
 
 See docs/architecture.md §6.3.5 for why the generator is stored rather than its output.
 
+### N02 line records are corridors, not services
+
+This is the trap that produced two visible artefacts, and it is worth stating plainly:
+**an N02 `(operator, line)` record is a stretch of track, not a running service.** JR's trunk
+routes bundle several parallel alignments under one name, and the record runs the length of the
+country regardless of where you are looking.
+
+- **東北線 reaches Aomori** — 478 km. Unclipped, its fabricated trip took 9.5 hours, so nearly
+  every departure was simultaneously in service and one corridor carried hundreds of trains
+  while its neighbours carried a dozen. Fixed by clipping both track and stations to the view
+  before building the route.
+- **Parallel alignments scramble the recovered running order.** The graph sweep interleaved
+  stations from opposite ends of 東北線 — `…御徒町, 与野, 秋葉原, さいたま新都心, 神田…` — and
+  closed with a 97 km straight hop across Tokyo that drew as a line which does not exist.
+
+A third consequence: **N02 does not say whether a line is a ring.** The Disney Resort Line is a
+circular monorail, and nothing in the data marks it as one — it has to be recovered from the
+track graph. See docs/architecture.md §6.1.
+
+Clipping fixes the first outright. For the second there is no reliable automatic repair, so the
+builder **detects** it instead: a scrambled order always leaves one hop far larger than the rest,
+so any line whose largest station hop exceeds six times its median is demoted to **track only** —
+geometry drawn, no trains, and it says so in the legend. Three lines currently fail that check
+(東北線, 東海道線, 成田線), and the build prints them by name rather than passing silently.
+
 ## 5.7 Synthetic fixtures
 
 `tools/make-fixture.ts` generates **ODPT-shaped JSON-LD** for a fake operator, byte-compatible

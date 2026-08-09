@@ -18,7 +18,7 @@ struct Camera {
   // views; the UI states the factor so it is never mistaken for real proportion.
   verticalScale : f32,
   eye : vec3<f32>,
-  _pad1 : f32,
+  time : f32,
 };
 
 struct Part {

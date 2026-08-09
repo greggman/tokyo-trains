@@ -12,7 +12,8 @@ struct Camera {
   tierBlend : f32,
   verticalScale : f32,
   eye : vec3<f32>,
-  _pad1 : f32,
+  /** Seconds since load; drives the legend-hover pulse. */
+  time : f32,
 };
 
 struct Style {
@@ -26,6 +27,8 @@ struct Style {
 @group(0) @binding(2) var<storage, read> segments : array<u32>;
 @group(0) @binding(3) var<storage, read> segmentStyle : array<u32>;
 @group(0) @binding(4) var<storage, read> styles : array<Style>;
+/** 1 while a style is highlighted from the legend, 0 otherwise. */
+@group(0) @binding(5) var<storage, read> highlight : array<f32>;
 
 struct VertexOut {
   @builtin(position) position : vec4<f32>,
@@ -75,7 +78,14 @@ fn vs(
 
   // Network lines thin down as a complex takes over the frame: at platform scale
   // a 2.6 px schematic line would sit on top of the structure it represents.
-  let halfWidth = max(style.params.x * mix(1.0, 0.4, camera.tierBlend), 0.7) * 0.5;
+  var width = max(style.params.x * mix(1.0, 0.4, camera.tierBlend), 0.7);
+
+  // Hovering a company or a line in the legend pulses its track. Widening as
+  // well as brightening matters: a single thin line among 147 is easy to miss
+  // if only its colour changes.
+  let pulse = highlight[styleIndex] * (0.5 + 0.5 * sin(camera.time * 7.0));
+  width = width * (1.0 + pulse * 2.2);
+  let halfWidth = width * 0.5;
   let screen = mix(screenA, screenB, c.x) + normal * halfWidth * c.y;
 
   let w = mix(wA, wB, c.x);
@@ -83,7 +93,9 @@ fn vs(
 
   var out : VertexOut;
   out.position = vec4<f32>(ndc * w, mix(clipA.z / wA, clipB.z / wB, c.x) * w, w);
-  out.color = vec4<f32>(style.color.rgb, style.color.a * mix(1.0, 0.22, camera.tierBlend));
+  let baseAlpha = style.color.a * mix(1.0, 0.22, camera.tierBlend);
+  let rgb = mix(style.color.rgb, vec3<f32>(1.0), pulse * 0.55);
+  out.color = vec4<f32>(rgb, mix(baseAlpha, 1.0, pulse));
   return out;
 }
 

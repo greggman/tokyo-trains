@@ -141,6 +141,35 @@ export function calendarCandidates(day: Date): CalendarKind[] {
   return ['Weekday'];
 }
 
+/** Wall-clock hour (0-23) for a service-day offset. */
+export function serviceHour(sec: number): number {
+  return Math.floor(
+    ((((sec + SERVICE_DAY_START_SEC) % DAY_SEC) + DAY_SEC) % DAY_SEC) / 3600,
+  );
+}
+
+/**
+ * The hours when almost nothing runs. Between roughly 00:30 and 05:00 the network
+ * is genuinely near-empty, which looks identical to a broken viewer unless the
+ * clock says otherwise — hence the flashing readout and the skip-ahead button.
+ */
+export function isQuietHour(sec: number): boolean {
+  const hour = serviceHour(sec);
+  return hour >= 0 && hour < 5;
+}
+
+/**
+ * Service-day offset of the next 06:00, which is when service is properly under
+ * way everywhere. 06:00 is offset 10800 from the 03:00 service-day start, so any
+ * time past that belongs to the following service day.
+ */
+export function nextMorning(sec: number): {sec: number; advanceDay: boolean} {
+  const target = 6 * 3600 - SERVICE_DAY_START_SEC;
+  return sec < target
+    ? {sec: target, advanceDay: false}
+    : {sec: target, advanceDay: true};
+}
+
 export function formatServiceTime(sec: number): string {
   const abs = (sec + SERVICE_DAY_START_SEC) % DAY_SEC;
   const h = Math.floor(abs / 3600);

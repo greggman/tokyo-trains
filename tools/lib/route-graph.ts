@@ -18,6 +18,8 @@ export interface RouteStation {
 export interface Route {
   /** Interleaved ENU x,z. */
   points: Float32Array;
+  /** True when the route was closed back to its first station. */
+  isLoop: boolean;
   /** Cumulative arc length per point, metres. */
   arcs: Float32Array;
   stations: RouteStation[];
@@ -92,7 +94,14 @@ function nearestNode(
  * Dijkstra with a binary heap. Route graphs are small (a few thousand nodes) but
  * this runs once per station pair, so a linear scan would be needlessly quadratic.
  */
-function shortestPath(g: Graph, from: number, to: number): number[] | null {
+const edgeKey = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
+
+function shortestPath(
+  g: Graph,
+  from: number,
+  to: number,
+  blocked?: Set<string>,
+): number[] | null {
   const n = g.xs.length;
   const dist = new Float64Array(n).fill(Infinity);
   const prev = new Int32Array(n).fill(-1);
@@ -139,6 +148,7 @@ function shortestPath(g: Graph, from: number, to: number): number[] | null {
     done[u] = 1;
     if (u === to) break;
     for (const {to: v, w} of g.adjacency.get(u) ?? []) {
+      if (blocked?.has(edgeKey(u, v))) continue;
       const nd = d + w;
       if (nd < dist[v]!) {
         dist[v] = nd;
@@ -183,6 +193,20 @@ export function orderStationsAlongLine<T extends {x: number; z: number}>(
     node: nearestNode(g, s.x, s.z).node,
   }));
 
+  // A ring has no ends, and the double sweep below assumes there are two. On a
+  // cycle, sorting by distance from one station interleaves the stations either
+  // side of it — the Disney Resort Line came out ordered so that consecutive
+  // legs doubled back over each other, which then left no disjoint arc to close
+  // the loop with. Walking the ring gives the true cyclic order directly.
+  const cycle = traverseCycle(g);
+  if (cycle) {
+    const position = new Map<number, number>();
+    cycle.forEach((node, i) => position.set(node, i));
+    return [...snapped]
+      .sort((a, b) => (position.get(a.node) ?? 0) - (position.get(b.node) ?? 0))
+      .map(s => s.station);
+  }
+
   const sweep = (from: number): Float64Array => distancesFrom(g, from);
 
   const first = snapped[0]!.node;
@@ -208,6 +232,40 @@ export function orderStationsAlongLine<T extends {x: number; z: number}>(
       return da - db;
     })
     .map(s => s.station);
+}
+
+/**
+ * If the graph is a single simple cycle, return its nodes in ring order.
+ *
+ * "Every node has exactly two neighbours, and one walk visits them all" is the
+ * whole test — a closed line has no branches and no ends. Anything else (a line
+ * with stubs, a branching network) returns null and falls back to the double
+ * sweep, which is correct for those.
+ */
+function traverseCycle(g: Graph): number[] | null {
+  const n = g.xs.length;
+  if (n < 3) return null;
+
+  for (let i = 0; i < n; i++) {
+    if ((g.adjacency.get(i) ?? []).length !== 2) return null;
+  }
+
+  const order: number[] = [0];
+  let previous = -1;
+  let current = 0;
+  for (let step = 0; step < n; step++) {
+    const neighbours = g.adjacency.get(current) ?? [];
+    const next = neighbours.find(e => e.to !== previous)?.to;
+    if (next === undefined) return null;
+    if (next === 0) {
+      // Back at the start: a genuine ring only if it covered everything.
+      return order.length === n ? order : null;
+    }
+    order.push(next);
+    previous = current;
+    current = next;
+  }
+  return null;
 }
 
 /** Dijkstra distances from one node to all others. */
@@ -239,6 +297,36 @@ function distancesFrom(g: Graph, from: number): Float64Array {
   return dist;
 }
 
+/**
+ * Close a route back to its first station when the track actually loops.
+ *
+ * A circular line has no ends, so the double-sweep ordering necessarily produces
+ * an open chain and the ring is drawn with a bite out of it — the Disney Resort
+ * Line came out as three quarters of a circle.
+ *
+ * The fix reuses machinery that already exists: append the first station again at
+ * the end, at the full loop arc length. That is exactly the shape the Oedo Line
+ * already has, where Tochomae appears twice, so nothing downstream needs to learn
+ * about loops — the station resolver, the arc parameterisation and `poseAt` all
+ * work unchanged.
+ *
+ * Closing is only accepted when the returning path is a *plausible extra hop*
+ * rather than a shortcut across the map: comparable to the line's typical
+ * station spacing, and a modest fraction of the route. Otherwise an open line
+ * whose ends happen to be connected by some distant freight link would get a
+ * long, stationless leg drawn through nothing.
+ */
+/**
+ * The closing leg must be **edge-disjoint** from the route.
+ *
+ * A first attempt compared lengths, and it fired on branch lines: the graph is
+ * undirected, so a path from the last station back to the first always exists —
+ * it simply retraces the line. 西武有楽町線 and 竜ヶ崎線 both "closed" that way.
+ *
+ * Requiring the return path to use no edge the outbound route already used is the
+ * actual question being asked — is there a cycle? — and needs no thresholds.
+ */
+
 export function buildRoute(
   segments: Float32Array[],
   stations: Array<{id: string; x: number; z: number}>,
@@ -255,6 +343,7 @@ export function buildRoute(
   const pz: number[] = [];
   const arcs: number[] = [];
   const out: RouteStation[] = [];
+  const usedEdges = new Set<string>();
   let total = 0;
 
   const pushPoint = (x: number, z: number) => {
@@ -277,6 +366,7 @@ export function buildRoute(
       if (path) {
         // Skip the first node: it is the previous station, already emitted.
         for (let k = 1; k < path.length; k++) {
+          usedEdges.add(edgeKey(path[k - 1]!, path[k]!));
           pushPoint(g.xs[path[k]!]!, g.zs[path[k]!]!);
         }
       } else {
@@ -289,6 +379,24 @@ export function buildRoute(
     out.push({id: s.id, arc: total, snapError: s.dist});
   }
 
+  // Close the ring if the track really loops. See loopClosureIsPlausible.
+  let isLoop = false;
+  const first = snapped[0];
+  const last = snapped[snapped.length - 1];
+  if (first && last && snapped.length >= 3 && first.node !== last.node) {
+    const back = shortestPath(g, last.node, first.node, usedEdges);
+    if (back && back.length > 1) {
+      for (let k = 1; k < back.length; k++) {
+        pushPoint(g.xs[back[k]!]!, g.zs[back[k]!]!);
+      }
+      // The first station again, now at the full loop length. Downstream this is
+      // indistinguishable from any other repeated station — exactly the shape the
+      // Oedo Line already has, where Tochomae appears twice.
+      out.push({id: first.id, arc: total, snapError: first.dist});
+      isLoop = true;
+    }
+  }
+
   const points = new Float32Array(px.length * 2);
   for (let i = 0; i < px.length; i++) {
     points[i * 2] = px[i]!;
@@ -297,6 +405,7 @@ export function buildRoute(
 
   return {
     points,
+    isLoop,
     arcs: Float32Array.from(arcs),
     stations: out,
     lengthM: total,

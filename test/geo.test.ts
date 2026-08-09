@@ -143,3 +143,61 @@ describe('camera picking', () => {
     assert.equal(camera.groundPointAt(0, 1, 1, 0), null);
   });
 });
+
+describe('map-style dragging', () => {
+  /**
+   * The drag correction relies on one property: translating the orbit target
+   * translates the ground hit under a fixed screen position by exactly the same
+   * vector. That is what makes a single correction land, at any zoom or pitch.
+   */
+  const grabAndDrag = (
+    pitch: number,
+    distance: number,
+    from: [number, number],
+    to: [number, number],
+  ) => {
+    const camera = new OrbitCamera({
+      targetX: 250,
+      targetY: 0,
+      targetZ: -100,
+      distance,
+      yaw: 0.9,
+      pitch,
+    });
+    const aspect = 16 / 9;
+    const grab = camera.groundPointAt(from[0], from[1], aspect, 0);
+    assert.ok(grab, 'grab ray must hit the ground');
+
+    // One correction, exactly as Controls.dragTo does it.
+    const hit = camera.groundPointAt(to[0], to[1], aspect, 0);
+    assert.ok(hit, 'drag ray must hit the ground');
+    camera.desired.targetX += grab[0] - hit[0];
+    camera.desired.targetZ += grab[2] - hit[2];
+
+    // Where does the grabbed point sit now, under the destination cursor?
+    const after = camera.groundPointAt(to[0], to[1], aspect, 0);
+    assert.ok(after);
+    return Math.hypot(after[0] - grab[0], after[2] - grab[2]);
+  };
+
+  test('the grabbed point lands under the cursor in one correction', () => {
+    // Sub-millimetre across a wide range of pitch and zoom — this is exact, not
+    // an approximation that happens to be close.
+    for (const pitch of [0.15, 0.4, 0.8, 1.3]) {
+      for (const distance of [500, 5000, 60000]) {
+        const error = grabAndDrag(pitch, distance, [-0.6, 0.3], [0.5, -0.4]);
+        assert.ok(
+          error < 1e-3,
+          `pitch ${pitch} distance ${distance}: off by ${error} m`,
+        );
+      }
+    }
+  });
+
+  test('a shallow pitch does not amplify the drag', () => {
+    // The old pixels-times-distance heuristic drifted worst when pitched over,
+    // where the ground slid several times faster than the cursor.
+    const shallow = grabAndDrag(0.12, 20000, [-0.5, -0.2], [0.4, 0.25]);
+    assert.ok(shallow < 1e-3, `shallow pitch off by ${shallow} m`);
+  });
+});

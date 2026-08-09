@@ -8,7 +8,7 @@ struct Camera {
   tierBlend : f32,
   verticalScale : f32,
   eye : vec3<f32>,
-  _pad1 : f32,
+  time : f32,
 };
 
 @group(0) @binding(0) var<uniform> camera : Camera;

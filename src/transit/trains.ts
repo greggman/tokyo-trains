@@ -33,8 +33,19 @@ export interface RailwayInfo {
   operator: string;
   color: [number, number, number];
   lengthM: number;
+  /** True when the route closes back on itself. */
+  isLoop: boolean;
   /** True when `service` is fabricated rather than published. */
   synthetic: boolean;
+  /**
+   * False when the running order could not be recovered from the source
+   * geometry. The track still draws; no trains run on it. See the ordering check
+   * in tools/build-timetable.ts.
+   */
+  hasService: boolean;
+  /** Index of this railway's first polyline; serviced railways have exactly one. */
+  polylineStart: number;
+  polylineCount: number;
   service: SyntheticService | null;
   stations: Array<{
     id: string;
@@ -321,8 +332,11 @@ export class Network {
 
   /** Position on a route by arc length, by binary search over the cumulative table. */
   private sampleRoute(railway: number, arc: number, out: TrainPose): void {
-    const start = this.routeStarts[railway]!;
-    const end = this.routeStarts[railway + 1]!;
+    // Railways carrying a service always have exactly one polyline; track-only
+    // railways may have many, but nothing ever samples those.
+    const polyline = this.manifest.railways[railway]!.polylineStart;
+    const start = this.routeStarts[polyline]!;
+    const end = this.routeStarts[polyline + 1]!;
 
     let lo = start;
     let hi = end - 1;

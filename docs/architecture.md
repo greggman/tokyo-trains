@@ -282,6 +282,23 @@ Shinjuku-nishiguchi into a 27.6 km leap. Resolve an id to the occurrence nearest
 stop — trains only ever move to an adjacent call, so nearest-to-previous is both correct and
 sufficient, and needs no search.
 
+**Ring lines need a different ordering entirely.** The double sweep below assumes a line has two
+ends; a circular line has none, so sorting by distance from one station interleaves the stations
+either side of it. The Disney Resort Line came out with consecutive legs doubling back over each
+other, leaving no disjoint arc to close the ring with, and drew as three quarters of a circle.
+`traverseCycle` handles it directly: if every node has exactly two neighbours and one walk visits
+them all, the line is a ring and the walk *is* the running order.
+
+Closing the ring then reuses machinery that already exists — the first station is appended again
+at the full loop arc length, exactly the shape the Oedo Line already has where Tochomae appears
+twice, so the station resolver, arc parameterisation and `poseAt` all work unchanged.
+
+The closure test is **edge-disjointness**, not length. A first attempt compared the return path's
+length against the typical station spacing and fired on branch lines: the graph is undirected, so
+a path back to the start always exists — it simply retraces the line. 西武有楽町線 and 竜ヶ崎線
+both "closed" that way. Requiring the return path to use no edge the outbound route already used
+asks the actual question — is there a cycle? — and needs no thresholds.
+
 **ODPT publishes `stationOrder`; N02 does not.** For the ~140 lines we have no key for, the
 running order has to be recovered from geometry. Sorting by straight-line distance fails on
 anything curved, so `orderStationsAlongLine` walks the track graph instead: snap every station
@@ -431,6 +448,12 @@ just setting `desired` and letting the spring run. No animation system, no tween
 cursor**. Pan-by-default matches how map applications behave, and this view is a map most of the
 time; orbiting is the rarer intent.
 
+**Dragging moves the map, not the camera.** The world point grabbed on pointer-down stays under
+the cursor. This is exact rather than iterative: translating the orbit target translates the
+whole camera, so the ground hit under a fixed screen position moves by the same vector, and one
+correction lands it at any zoom or pitch. The earlier pixels-times-distance heuristic drifted
+badly when pitched over, where the ground slid several times faster than the cursor.
+
 **Zoom-to-cursor** intersects the cursor ray with the horizontal plane through the orbit target,
 then pulls the target toward that anchor by the same factor the distance shrank, so the point
 under the pointer stays under the pointer. `groundPointAt` builds the ray from the camera basis
@@ -460,6 +483,17 @@ Plain DOM overlay, no framework. A `<canvas>` plus absolutely-positioned panels.
   kanji, hiragana, katakana, romaji, English, aliases (新宿 / しんじゅく / Shinjuku / SJK).
   Normalize width (NFKC), fold kana, strip long vowels. Incremental substring + prefix scoring;
   a linear scan over a few thousand entries per keystroke is fine.
+- **Clock:** shows a flashing red readout between 00:00 and 05:00, with a `»` button that jumps
+  to the next 06:00. Between midnight and 05:00 the network is genuinely near-empty, which is
+  indistinguishable from a broken viewer unless the clock says otherwise — so it says so, and
+  offers the way out in the same place.
+- **Line legend:** hovering a company pulses all its lines; hovering one line pulses that line.
+  With 147 lines a legend is otherwise a list of names with no way to find what it names. The
+  pulse widens as well as brightens: a single thin line among 147 is easy to miss if only its
+  colour changes. Grouped by operator into collapsible `<details>` sections. 147 lines is far
+  too many for a flat list and they cluster naturally by company; operators with published
+  timetables open by default, the rest start collapsed so the panel stays a summary. Each line
+  is tagged `invented` or `track only` where that applies.
 - **Sub-area list:** the ten operators plus the malls, each togglable — the "who owns this"
   filter.
 - **Elevation band list:** depth-labelled bands **in metres** spanning the whole complex, not

@@ -6,6 +6,8 @@ import {
   formatServiceDay,
   formatServiceTime,
   calendarCandidates,
+  isQuietHour,
+  nextMorning,
 } from '../core/time.ts';
 
 export interface ClockState {
@@ -21,8 +23,14 @@ const RATES = [1, 10, 60, 600];
 
 export interface LegendEntry {
   label: string;
+  operator: string;
+  /** Line-style index the renderer uses, so hovering can highlight this line. */
+  styleIndex: number;
   color: [number, number, number];
-  hasSchedule: boolean;
+  /** True when the timetable is published rather than fabricated. */
+  published: boolean;
+  /** False when we could not recover a running order: track drawn, no trains. */
+  hasService: boolean;
 }
 
 function linearToCss([r, g, b]: [number, number, number]): string {
@@ -55,6 +63,7 @@ export class AppUi {
             <div class="time"></div>
             <div class="day"></div>
           </div>
+          <button class="skip" title="Jump to 06:00, when service is properly under way">&raquo;</button>
           <button class="now">now</button>
         </div>
         <input class="date" type="date" />
@@ -90,6 +99,17 @@ export class AppUi {
 
     this.playButton.addEventListener('click', () => {
       this.state.rate = this.state.rate === 0 ? 60 : 0;
+      this.state.live = false;
+      this.sync();
+      this.onChange();
+    });
+
+    root.querySelector('.skip')!.addEventListener('click', () => {
+      const next = nextMorning(this.state.sec);
+      this.state.sec = next.sec;
+      if (next.advanceDay) {
+        this.state.day = new Date(this.state.day.getTime() + DAY_SEC * 1000);
+      }
       this.state.live = false;
       this.sync();
       this.onChange();
@@ -181,19 +201,87 @@ export class AppUi {
         : 'All lines shown run published timetables.';
   }
 
-  setLegend(entries: LegendEntry[], attribution: string[]): void {
+  /**
+   * Lines grouped by operator in collapsible sections.
+   *
+   * 147 lines is far too many for a flat list, and they cluster naturally by
+   * company. Operators with published timetables open by default; the rest start
+   * collapsed so the panel stays a summary until asked otherwise.
+   */
+  setLegend(
+    entries: LegendEntry[],
+    attribution: string[],
+    onHighlight?: (styles: number[]) => void,
+  ): void {
     const host = document.querySelector('.legend .entries');
     if (!host) return;
     host.innerHTML = '';
+
+    // Hover to locate. With 147 lines the legend is otherwise a list of names
+    // with no way to find the thing it names on the map.
+    const highlight = (styles: number[]) => onHighlight?.(styles);
+    host.addEventListener('pointerleave', () => highlight([]));
+
+    const byOperator = new Map<string, LegendEntry[]>();
     for (const e of entries) {
-      const row = document.createElement('div');
-      row.className = 'entry' + (e.hasSchedule ? '' : ' muted');
-      row.innerHTML =
-        `<span class="swatch" style="background:${linearToCss(e.color)}"></span>` +
-        '<span class="label"></span>';
-      row.querySelector('.label')!.textContent = e.label;
-      host.appendChild(row);
+      const list = byOperator.get(e.operator);
+      if (list) list.push(e);
+      else byOperator.set(e.operator, [e]);
     }
+
+    const groups = [...byOperator].sort((a, b) => {
+      const aPublished = a[1].some(e => e.published);
+      const bPublished = b[1].some(e => e.published);
+      if (aPublished !== bPublished) return aPublished ? -1 : 1;
+      return b[1].length - a[1].length;
+    });
+
+    for (const [operator, lines] of groups) {
+      const published = lines.some(e => e.published);
+
+      const details = document.createElement('details');
+      details.className = 'op' + (published ? ' published' : '');
+      details.open = published;
+
+      const groupStyles = lines.map(l => l.styleIndex);
+      details.addEventListener('pointerenter', () => highlight(groupStyles));
+
+      const summary = document.createElement('summary');
+      summary.innerHTML =
+        '<span class="op-name"></span><span class="op-count"></span>';
+      summary.querySelector('.op-name')!.textContent = operator || '—';
+      summary.querySelector('.op-count')!.textContent = String(lines.length);
+      details.appendChild(summary);
+
+      for (const line of lines) {
+        const row = document.createElement('div');
+        row.className = 'entry' + (line.published ? '' : ' muted');
+        row.innerHTML =
+          `<span class="swatch" style="background:${linearToCss(line.color)}"></span>` +
+          '<span class="label"></span><span class="tag"></span>';
+        row.querySelector('.label')!.textContent = line.label;
+        // Stop propagation so a line's own hover wins over its company's.
+        row.addEventListener('pointerenter', e => {
+          e.stopPropagation();
+          highlight([line.styleIndex]);
+        });
+        row.addEventListener('pointerleave', () => highlight(groupStyles));
+        const tag = row.querySelector('.tag')!;
+        if (!line.hasService) {
+          tag.textContent = 'track only';
+          row.title =
+            'The running order could not be recovered from the source geometry, ' +
+            'so the track is drawn but no trains run on it.';
+        } else if (!line.published) {
+          tag.textContent = 'invented';
+          row.title =
+            'Fabricated schedule — a plausible service, not real times.';
+        }
+        details.appendChild(row);
+      }
+      host.appendChild(details);
+    }
+
     const note = document.createElement('div');
     note.className = 'note';
     note.textContent = this.syntheticNote;
@@ -210,6 +298,9 @@ export class AppUi {
 
   sync(): void {
     this.timeEl.textContent = formatServiceTime(this.state.sec);
+    // Between midnight and 05:00 the network is genuinely near-empty. Without
+    // this the view just looks broken, so the clock has to say why.
+    this.timeEl.classList.toggle('quiet', isQuietHour(this.state.sec));
     this.dayEl.textContent = formatServiceDay(this.state.day);
     this.playButton.textContent = this.state.rate === 0 ? '▶' : '❚❚';
     if (document.activeElement !== this.scrubber) {

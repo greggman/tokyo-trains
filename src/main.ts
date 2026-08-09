@@ -164,16 +164,17 @@ function buildLineGeometry(
       r.color[0],
       r.color[1],
       r.color[2],
-      r.synthetic ? ALPHA.synthetic : ALPHA.route,
+      r.hasService ? (r.synthetic ? ALPHA.synthetic : ALPHA.route) : ALPHA.rail,
     );
     styleWidths.push(r.synthetic ? WIDTH.synthetic : WIDTH.route);
-    if (!r.synthetic) {
-      legend.push({
-        label: r.labelEn || r.label,
-        color: r.color,
-        hasSchedule: true,
-      });
-    }
+    legend.push({
+      label: r.labelEn || r.label,
+      operator: r.operator || 'Toei',
+      styleIndex: routeStyleBase + routes.manifest.railways.indexOf(r),
+      color: r.color,
+      published: !r.synthetic && r.hasService,
+      hasService: r.hasService,
+    });
   }
 
   const totalPoints = basemap.points.length / 2 + routes.points.length / 2;
@@ -197,10 +198,19 @@ function buildLineGeometry(
     }
   }
 
-  for (let r = 0; r + 1 < routes.starts.length; r++) {
-    for (let p = routes.starts[r]!; p + 1 < routes.starts[r + 1]!; p++) {
-      segments.push(routePointOffset + p);
-      segmentStyle.push(routeStyleBase + r);
+  // A railway may own several polylines: track-only lines keep their raw source
+  // segments rather than a single stitched route.
+  for (let r = 0; r < routes.manifest.railways.length; r++) {
+    const railway = routes.manifest.railways[r]!;
+    for (
+      let k = railway.polylineStart;
+      k < railway.polylineStart + railway.polylineCount;
+      k++
+    ) {
+      for (let p = routes.starts[k]!; p + 1 < routes.starts[k + 1]!; p++) {
+        segments.push(routePointOffset + p);
+        segmentStyle.push(routeStyleBase + r);
+      }
     }
   }
 
@@ -295,11 +305,15 @@ async function main(): Promise<void> {
     r => r.synthetic,
   ).length;
   ui.setSyntheticNote(syntheticCount);
-  ui.setLegend(legend, [
-    ...timetableFile.manifest.attribution,
-    ...basemapFile.manifest.attribution,
-    ...complexFile.manifest.attribution,
-  ]);
+  ui.setLegend(
+    legend,
+    [
+      ...timetableFile.manifest.attribution,
+      ...basemapFile.manifest.attribution,
+      ...complexFile.manifest.attribution,
+    ],
+    styles => renderer.setHighlightedStyles(styles),
+  );
   ui.sync();
 
   // --- Camera ----------------------------------------------------------------
@@ -414,6 +428,7 @@ async function main(): Promise<void> {
     }
 
     camera.update(dt);
+    renderer.time = nowMs / 1000;
 
     network.activeTrains(clock.sec, i => calendarAllowed[i] === 1, active);
     let count = 0;

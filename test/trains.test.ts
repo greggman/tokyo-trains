@@ -20,6 +20,8 @@ import {
   toServiceMoment,
   formatServiceTime,
   isJapaneseHoliday,
+  isQuietHour,
+  nextMorning,
 } from '../src/core/time.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -98,6 +100,36 @@ describe('service-day clock', () => {
     assert.deepEqual(calendarCandidates(ordinary), ['Weekday']);
   });
 
+  test('quiet hours are flagged so an empty map explains itself', () => {
+    // Service-day seconds: 03:00 is 0, so 00:00 is 75600 and 05:00 is 7200.
+    assert.ok(isQuietHour(75600), '00:00 is quiet');
+    assert.ok(isQuietHour(79200), '01:00 is quiet');
+    assert.ok(isQuietHour(3600), '04:00 is quiet');
+    assert.ok(!isQuietHour(7200), '05:00 is not');
+    assert.ok(!isQuietHour(10800), '06:00 is not');
+    assert.ok(!isQuietHour(43200), '15:00 is not');
+  });
+
+  test('skipping ahead lands on the next 06:00', () => {
+    const morning = 6 * 3600 - 3 * 3600;
+
+    // From 04:00, the next 06:00 is later the same service day.
+    const early = nextMorning(3600);
+    assert.equal(early.sec, morning);
+    assert.equal(early.advanceDay, false);
+
+    // From midday or from 02:00 (late in the service day), it is tomorrow's.
+    for (const sec of [32400, 75600, 82800]) {
+      const later = nextMorning(sec);
+      assert.equal(later.sec, morning);
+      assert.equal(later.advanceDay, true, `from ${sec}`);
+    }
+    assert.ok(
+      !isQuietHour(morning),
+      'the destination must not itself be quiet',
+    );
+  });
+
   test('Saturday and Sunday differ', () => {
     assert.deepEqual(calendarCandidates(new Date(2026, 7, 8)), [
       'Saturday',
@@ -132,8 +164,15 @@ describe(
 
     test('covers the whole Kanto network with ordered station arcs', async () => {
       const n = await load();
-      const published = n.manifest.railways.filter(r => !r.synthetic);
+      // Three states, and they are not the same question:
+      //   published  — a real timetable
+      //   synthetic  — a fabricated but usable schedule
+      //   track only — no running order could be recovered, so no trains at all
+      const published = n.manifest.railways.filter(
+        r => !r.synthetic && r.hasService,
+      );
       const synthetic = n.manifest.railways.filter(r => r.synthetic);
+      const trackOnly = n.manifest.railways.filter(r => !r.hasService);
 
       assert.equal(
         published.length,
@@ -141,6 +180,15 @@ describe(
         'Toei is all ODPT serves without a key',
       );
       assert.ok(synthetic.length > 100, `only ${synthetic.length} synthetic`);
+      assert.ok(
+        trackOnly.length < 10,
+        `${trackOnly.length} lines lost their running order — that is too many`,
+      );
+      assert.equal(
+        published.length + synthetic.length + trackOnly.length,
+        n.manifest.railways.length,
+        'every railway must fall in exactly one state',
+      );
 
       for (const r of n.manifest.railways) {
         assert.ok(
@@ -150,6 +198,7 @@ describe(
         // Station order is published for Toei and recovered from the track graph
         // for everything else; either way the arcs must advance monotonically or
         // trains run backwards between stops.
+        if (!r.hasService) continue; // track only; no running order claimed
         for (let i = 1; i < r.stations.length; i++) {
           assert.ok(
             r.stations[i]!.arc > r.stations[i - 1]!.arc,
@@ -160,10 +209,135 @@ describe(
       }
     });
 
+    test('a ring line closes back on itself', async () => {
+      const n = await load();
+      const disney = n.manifest.railways.find(r =>
+        r.label.includes('ディズニーリゾートライン'),
+      );
+      assert.ok(disney, 'the Disney Resort Line should be in the network');
+      assert.ok(disney.isLoop, 'it is a circular monorail, not an open line');
+
+      // A closed ring is expressed by repeating the first station at the full
+      // loop length — the same shape the Oedo Line already has at Tochomae — so
+      // nothing downstream needs to know about loops.
+      const first = disney.stations[0]!;
+      const last = disney.stations[disney.stations.length - 1]!;
+      assert.equal(
+        last.id,
+        first.id,
+        'the ring must return to its first station',
+      );
+      assert.equal(first.arc, 0);
+      assert.ok(last.arc > 4000, `loop is only ${last.arc} m round`);
+
+      // A train that keeps going must end up back where it started.
+      const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const index = n.manifest.railways.indexOf(disney);
+      const active: number[] = [];
+      n.activeTrains(30000, () => true, active);
+      const onLoop = active.filter(t => {
+        if (!n.poseAt(t, 30000, pose)) return false;
+        return pose.railway === index;
+      });
+      assert.ok(onLoop.length > 0, 'the ring should be running trains');
+    });
+
+    test('branch lines are not mistaken for rings', async () => {
+      const n = await load();
+      // The graph is undirected, so a path back to the start always exists — it
+      // just retraces the line. An early length-based test closed 西武有楽町線
+      // and 竜ヶ崎線 that way; the real question is whether a disjoint arc exists.
+      const loops = n.manifest.railways.filter(r => r.isLoop);
+      for (const r of loops) {
+        const first = r.stations[0]!;
+        const last = r.stations[r.stations.length - 1]!;
+        assert.equal(
+          last.id,
+          first.id,
+          `${r.label} claims a loop but does not close`,
+        );
+      }
+      assert.ok(
+        loops.length < 10,
+        `${loops.length} loops looks like over-detection`,
+      );
+    });
+
+    test('no line draws a hop that is not really there', async () => {
+      const n = await load();
+      const offenders: string[] = [];
+
+      for (const r of n.manifest.railways) {
+        if (!r.hasService) continue; // track only, no running order claimed
+        const hops: number[] = [];
+        for (let i = 1; i < r.stations.length; i++) {
+          hops.push(r.stations[i]!.arc - r.stations[i - 1]!.arc);
+        }
+        hops.sort((a, b) => a - b);
+        const median = hops[hops.length >> 1] ?? 1;
+        const max = hops[hops.length - 1] ?? 0;
+        // A scrambled running order always leaves one hop far larger than the
+        // rest. 東北線 came out ordered ...御徒町, 与野, 秋葉原, さいたま新都心...
+        // and closed with a 97 km straight jump across Tokyo, which drew as a
+        // line that does not exist.
+        if (max > 3000 && max > median * 6) {
+          offenders.push(`${r.label} (${(max / 1000).toFixed(1)} km hop)`);
+        }
+      }
+      assert.deepEqual(
+        offenders,
+        [],
+        'serviced lines must have sane station order',
+      );
+    });
+
+    test('no serviced line is longer than the region it is drawn in', async () => {
+      const n = await load();
+      // N02 lines run the length of the country; unclipped, 東北線 reached
+      // Aomori at 478 km, and its 9.5-hour synthetic trip left nearly every
+      // departure simultaneously in service — hundreds of trains on one corridor.
+      for (const r of n.manifest.railways) {
+        if (!r.hasService) continue;
+        assert.ok(
+          r.lengthM < 250_000,
+          `${r.label} is ${(r.lengthM / 1000).toFixed(0)} km — is it clipped?`,
+        );
+      }
+    });
+
+    test('train density is proportionate across lines', async () => {
+      const n = await load();
+      const active: number[] = [];
+      n.activeTrains(30000, () => true, active);
+
+      const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const perLine = new Map<number, number>();
+      for (const t of active) {
+        if (!n.poseAt(t, 30000, pose)) continue;
+        perLine.set(pose.railway, (perLine.get(pose.railway) ?? 0) + 1);
+      }
+
+      const counts = [...perLine.values()].sort((a, b) => a - b);
+      const median = counts[counts.length >> 1] ?? 1;
+      const max = counts[counts.length - 1] ?? 0;
+      // One corridor carrying an order of magnitude more trains than the rest is
+      // the visible symptom of an unclipped or duplicated line.
+      assert.ok(
+        max < median * 15,
+        `busiest line has ${max} trains against a median of ${median}`,
+      );
+    });
+
     test('synthetic lines store generators, not invented trains', async () => {
       const n = await load();
       for (const r of n.manifest.railways) {
-        if (r.synthetic) {
+        if (!r.hasService) {
+          assert.equal(
+            r.service,
+            null,
+            `${r.id} is track only, needs no service`,
+          );
+        } else if (r.synthetic) {
           assert.ok(r.service, `${r.id} is synthetic but has no parameters`);
           assert.equal(
             r.service.runSec.length,
