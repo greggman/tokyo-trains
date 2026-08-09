@@ -7,8 +7,13 @@
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {geoToEnu} from '../src/core/geo.ts';
-import {RAIL_JOIN, railJoinKey, hexToLinear} from './lib/rail-join.ts';
-import {buildRoute} from './lib/route-graph.ts';
+import {
+  RAIL_JOIN,
+  railJoinKey,
+  hexToLinear,
+  operatorColor,
+} from './lib/rail-join.ts';
+import {buildRoute, orderStationsAlongLine} from './lib/route-graph.ts';
 import {writeStn, type PendingChunk} from './lib/stn-write.ts';
 import {ensureDir, ASSETS, RAW_ODPT, RAW_N02} from './lib/paths.ts';
 import {log, bytes} from './lib/http.ts';
@@ -19,6 +24,35 @@ import {log, bytes} from './lib/http.ts';
  * post-midnight 00:30 departure sort after a 23:00 one instead of before it.
  */
 const SERVICE_DAY_START_SEC = 3 * 3600;
+
+/**
+ * Geodetic extent to build lines for — the same Kanto window the basemap uses.
+ */
+const VIEW = {minLat: 34.85, maxLat: 36.6, minLon: 138.85, maxLon: 141.0};
+
+/**
+ * Synthetic service parameters for lines we hold no timetable for.
+ *
+ * These are FABRICATED. Only Toei publishes timetables on the key-free endpoint
+ * (docs/data-sources.md §2.0), so every other line here is filled with a plausible
+ * regular service so the network is not misleadingly empty. Each such railway is
+ * flagged `synthetic` and the UI says so.
+ *
+ * Rather than materialising ~44,000 invented trains into the asset, only these
+ * parameters are stored and the trains are enumerated at runtime. That keeps the
+ * bundle small and makes the fabrication structural rather than a flag on data
+ * that otherwise looks measured.
+ */
+const SYNTHETIC = {
+  firstDepartSec: 5 * 3600 - SERVICE_DAY_START_SEC + 86400 * 0,
+  lastDepartSec: 24 * 3600 - SERVICE_DAY_START_SEC,
+  peakHeadwaySec: 240,
+  offPeakHeadwaySec: 540,
+  dwellSec: 30,
+  /** Average including stops, m/s. ~50 km/h suits most Kanto commuter lines. */
+  cruiseSpeed: 14,
+  minRunSec: 60,
+};
 
 interface OdptRailway {
   'owl:sameAs': string;
@@ -92,27 +126,78 @@ async function main(): Promise<void> {
     ),
   ) as {features: Feature[]};
 
-  const segmentsByKey = new Map<string, Float32Array[]>();
-  for (const j of RAIL_JOIN) {
-    segmentsByKey.set(railJoinKey(j.n02Operator, j.n02Line), []);
-  }
+  const stationFc = JSON.parse(
+    await readFile(
+      join(RAW_N02, 'N02-25', 'N02-25_GML', 'UTF-8', 'N02-25_Station.geojson'),
+      'utf8',
+    ),
+  ) as {features: Feature[]};
 
+  const inView = (lon: number, lat: number) =>
+    lat >= VIEW.minLat &&
+    lat <= VIEW.maxLat &&
+    lon >= VIEW.minLon &&
+    lon <= VIEW.maxLon;
+
+  // Every line in the Kanto window, not just the ones we hold timetables for.
+  const segmentsByKey = new Map<string, Float32Array[]>();
   for (const f of fc.features) {
     if (f.geometry.type !== 'LineString') continue;
+    const coords = f.geometry.coordinates;
+    if (!coords.some(c => inView(c[0]!, c[1]!))) continue;
+
     const key = railJoinKey(
       f.properties['N02_004'] ?? '',
       f.properties['N02_003'] ?? '',
     );
-    const bucket = segmentsByKey.get(key);
-    if (!bucket) continue;
-    const coords = f.geometry.coordinates;
     const flat = new Float32Array(coords.length * 2);
     for (let i = 0; i < coords.length; i++) {
       const e = geoToEnu(coords[i]![1]!, coords[i]![0]!);
       flat[i * 2] = e.x;
       flat[i * 2 + 1] = e.z;
     }
-    bucket.push(flat);
+    const bucket = segmentsByKey.get(key);
+    if (bucket) bucket.push(flat);
+    else segmentsByKey.set(key, [flat]);
+  }
+
+  /** N02 models a station as a LineString along its platform; take the midpoint. */
+  interface N02Station {
+    id: string;
+    name: string;
+    x: number;
+    z: number;
+  }
+  const stationsByKey = new Map<string, N02Station[]>();
+  for (const f of stationFc.features) {
+    if (f.geometry.type !== 'LineString') continue;
+    const coords = f.geometry.coordinates;
+    if (!coords.some(c => inView(c[0]!, c[1]!))) continue;
+
+    let sx = 0;
+    let sz = 0;
+    for (const c of coords) {
+      const e = geoToEnu(c[1]!, c[0]!);
+      sx += e.x;
+      sz += e.z;
+    }
+    const key = railJoinKey(
+      f.properties['N02_004'] ?? '',
+      f.properties['N02_003'] ?? '',
+    );
+    const name = f.properties['N02_005'] ?? '';
+    const list = stationsByKey.get(key) ?? [];
+    // N02 splits a station into one feature per platform group; merge by name so
+    // a station does not appear three times in the running order.
+    const existing = list.find(st => st.name === name);
+    if (existing) continue;
+    list.push({
+      id: `n02:${key}:${name}`,
+      name,
+      x: sx / coords.length,
+      z: sz / coords.length,
+    });
+    stationsByKey.set(key, list);
   }
 
   // --- Routes ----------------------------------------------------------------
@@ -124,8 +209,11 @@ async function main(): Promise<void> {
     id: string;
     label: string;
     labelEn: string;
+    operator: string;
     color: [number, number, number];
     lengthM: number;
+    /** True when the schedule is fabricated rather than published. */
+    synthetic: boolean;
     stations: Array<{
       id: string;
       title: string;
@@ -137,63 +225,100 @@ async function main(): Promise<void> {
   const railwayOut: RailwayOut[] = [];
   const railwayIndex = new Map<string, number>();
 
-  for (const join_ of RAIL_JOIN) {
-    const key = railJoinKey(join_.n02Operator, join_.n02Line);
-    const segments = segmentsByKey.get(key);
-    const railway = railways.find(r => r['owl:sameAs'] === join_.railway);
-    if (!segments || segments.length === 0 || !railway) {
-      log(`  ${join_.railway} — no geometry or no ODPT railway, skipped`);
+  const joinByKey = new Map(
+    RAIL_JOIN.map(j => [railJoinKey(j.n02Operator, j.n02Line), j]),
+  );
+
+  let syntheticCount = 0;
+  let skippedTooFewStations = 0;
+
+  for (const [key, segments] of [...segmentsByKey].sort()) {
+    const n02Stations = stationsByKey.get(key) ?? [];
+    if (segments.length === 0 || n02Stations.length < 3) {
+      skippedTooFewStations++;
       continue;
     }
 
-    const order = [...(railway['odpt:stationOrder'] ?? [])].sort(
-      (a, b) => a['odpt:index'] - b['odpt:index'],
-    );
-    const stationInputs = order
-      .map(o => {
-        const s = stationById.get(o['odpt:station']);
-        if (!s || s['geo:lat'] === undefined || s['geo:long'] === undefined) {
-          return null;
-        }
-        const e = geoToEnu(s['geo:lat'], s['geo:long']);
-        return {id: s['owl:sameAs'], x: e.x, z: e.z};
-      })
-      .filter((s): s is {id: string; x: number; z: number} => s !== null);
+    const join_ = joinByKey.get(key);
+    const odptRailway = join_
+      ? railways.find(r => r['owl:sameAs'] === join_.railway)
+      : undefined;
 
-    const route = buildRoute(segments, stationInputs);
-
-    const worstSnap = Math.max(...route.stations.map(s => s.snapError));
-    log(
-      `  ${join_.railway.padEnd(34)} ${route.stations.length} stations, ` +
-        `${(route.lengthM / 1000).toFixed(1)} km, worst snap ${worstSnap.toFixed(0)} m` +
-        (route.gaps.length ? `, ${route.gaps.length} GAPS` : ''),
-    );
-    for (const [a, b] of route.gaps) {
-      log(`      gap: ${a} -> ${b} (route jumps straight across)`);
+    // Where ODPT gives us a published station order, use it; otherwise recover an
+    // order from the track graph (see orderStationsAlongLine).
+    let stationInputs: Array<{id: string; x: number; z: number; name: string}>;
+    if (odptRailway) {
+      const order = [...(odptRailway['odpt:stationOrder'] ?? [])].sort(
+        (a, b) => a['odpt:index'] - b['odpt:index'],
+      );
+      stationInputs = order
+        .map(o => {
+          const st = stationById.get(o['odpt:station']);
+          if (
+            !st ||
+            st['geo:lat'] === undefined ||
+            st['geo:long'] === undefined
+          ) {
+            return null;
+          }
+          const e = geoToEnu(st['geo:lat'], st['geo:long']);
+          return {
+            id: st['owl:sameAs'],
+            x: e.x,
+            z: e.z,
+            name: st['odpt:stationTitle']?.ja ?? st['dc:title'] ?? '',
+          };
+        })
+        .filter(
+          (st): st is {id: string; x: number; z: number; name: string} =>
+            st !== null,
+        );
+    } else {
+      stationInputs = orderStationsAlongLine(segments, n02Stations);
+    }
+    if (stationInputs.length < 3) {
+      skippedTooFewStations++;
+      continue;
     }
 
-    railwayIndex.set(join_.railway, railwayOut.length);
+    const route = buildRoute(segments, stationInputs);
+    if (route.lengthM < 500) {
+      skippedTooFewStations++;
+      continue;
+    }
+
+    const [operatorName, lineName] = key.split(' ');
+    const id = join_?.railway ?? `n02:${key}`;
+    const synthetic = !odptRailway;
+    if (synthetic) syntheticCount++;
+
+    railwayIndex.set(id, railwayOut.length);
     routeStarts.push(routePoints.length / 2);
-    for (let i = 0; i < route.points.length; i++)
+    for (let i = 0; i < route.points.length; i++) {
       routePoints.push(route.points[i]!);
+    }
     for (let i = 0; i < route.arcs.length; i++) routeArcs.push(route.arcs[i]!);
 
     railwayOut.push({
-      id: join_.railway,
-      label:
-        railway['odpt:railwayTitle']?.ja ??
-        railway['dc:title'] ??
-        join_.railway,
-      labelEn: railway['odpt:railwayTitle']?.en ?? '',
-      color: hexToLinear(railway['odpt:color'] ?? join_.color),
+      id,
+      label: odptRailway?.['odpt:railwayTitle']?.ja ?? lineName ?? key,
+      labelEn: odptRailway?.['odpt:railwayTitle']?.en ?? '',
+      operator: operatorName ?? '',
+      color: hexToLinear(
+        odptRailway?.['odpt:color'] ??
+          join_?.color ??
+          operatorColor(operatorName ?? ''),
+      ),
       lengthM: route.lengthM,
-      stations: route.stations.map(rs => {
-        const s = stationById.get(rs.id);
+      synthetic,
+      stations: route.stations.map((rs, i) => {
+        const st = stationById.get(rs.id);
         return {
           id: rs.id,
-          title: s?.['odpt:stationTitle']?.ja ?? s?.['dc:title'] ?? rs.id,
-          titleEn: s?.['odpt:stationTitle']?.en ?? '',
-          code: s?.['odpt:stationCode'] ?? '',
+          title:
+            st?.['odpt:stationTitle']?.ja ?? stationInputs[i]?.name ?? rs.id,
+          titleEn: st?.['odpt:stationTitle']?.en ?? '',
+          code: st?.['odpt:stationCode'] ?? '',
           arc: rs.arc,
         };
       }),
@@ -393,7 +518,31 @@ async function main(): Promise<void> {
     {
       kind: 'timetables',
       serviceDayStartSec: SERVICE_DAY_START_SEC,
-      railways: railwayOut,
+      railways: railwayOut.map(r => ({
+        ...r,
+        // Synthetic lines carry the parameters a train generator needs instead of
+        // materialised trains: run times per inter-station hop, plus service span
+        // and headway. See the SYNTHETIC block above for why.
+        service: r.synthetic
+          ? {
+              firstDepartSec: SYNTHETIC.firstDepartSec,
+              lastDepartSec: SYNTHETIC.lastDepartSec,
+              peakHeadwaySec: SYNTHETIC.peakHeadwaySec,
+              offPeakHeadwaySec: SYNTHETIC.offPeakHeadwaySec,
+              dwellSec: SYNTHETIC.dwellSec,
+              runSec: r.stations
+                .slice(1)
+                .map((st, i) =>
+                  Math.max(
+                    SYNTHETIC.minRunSec,
+                    Math.round(
+                      (st.arc - r.stations[i]!.arc) / SYNTHETIC.cruiseSpeed,
+                    ),
+                  ),
+                ),
+            }
+          : null,
+      })),
       calendars: calendarIds,
       directions: directionIds,
       trainCount: trainRailway.length,
@@ -409,9 +558,15 @@ async function main(): Promise<void> {
 
   log('');
   log(`Wrote ${outPath}`);
+  const published = railwayOut.length - syntheticCount;
   log(
-    `  ${railwayOut.length} railways, ${trainRailway.length} trains, ` +
-      `${stopStation.length} stops, ${bytes(size)}`,
+    `  ${railwayOut.length} railways (${published} published, ${syntheticCount} synthetic)`,
+  );
+  log(
+    `  ${trainRailway.length} real trains, ${stopStation.length} stops, ${bytes(size)}`,
+  );
+  log(
+    `  ${skippedTooFewStations} lines skipped (too few stations or too short)`,
   );
   if (skippedUnknownStation > 0) {
     log(

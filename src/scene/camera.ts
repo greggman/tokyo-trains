@@ -43,6 +43,9 @@ export class OrbitCamera {
   fovY = (50 * Math.PI) / 180;
   near = 20;
 
+  /** Kept in step with the renderer's vertical exaggeration so heights match. */
+  verticalScale = 1;
+
   private readonly viewMatrix = mat4.create();
   private readonly projMatrix = mat4.create();
   readonly viewProj = mat4.create();
@@ -129,5 +132,63 @@ export class OrbitCamera {
     );
     mat4.multiply(this.viewProj, this.projMatrix, this.viewMatrix);
     return this.viewProj as Float64Array;
+  }
+
+  /**
+   * Where the ray through a normalised device coordinate meets a horizontal
+   * plane, or null if it never does (looking at or above the horizon).
+   *
+   * Built from the camera basis rather than an inverted view-projection: fewer
+   * operations, no matrix inverse to write, and it cannot drift out of step with
+   * `computeViewProj` because both derive from the same pose.
+   *
+   * Reads `desired`, not `current`, so a burst of wheel ticks composes into one
+   * motion instead of each tick fighting where the spring happens to be.
+   */
+  groundPointAt(
+    ndcX: number,
+    ndcY: number,
+    aspect: number,
+    planeY: number,
+  ): [number, number, number] | null {
+    const d = this.desired;
+    const cosPitch = Math.cos(d.pitch);
+    const eyeX = d.targetX + d.distance * cosPitch * Math.sin(d.yaw);
+    const eyeY = d.targetY + d.distance * Math.sin(d.pitch);
+    const eyeZ = d.targetZ + d.distance * cosPitch * Math.cos(d.yaw);
+
+    let fx = d.targetX - eyeX;
+    let fy = d.targetY - eyeY;
+    let fz = d.targetZ - eyeZ;
+    const flen = Math.hypot(fx, fy, fz) || 1;
+    fx /= flen;
+    fy /= flen;
+    fz /= flen;
+
+    // right = normalize(forward x worldUp); worldUp is (0,1,0) so y falls out.
+    let rx = -fz;
+    let rz = fx;
+    const rlen = Math.hypot(rx, rz) || 1;
+    rx /= rlen;
+    rz /= rlen;
+
+    // up = right x forward, expanded with right.y == 0.
+    const upX = -rz * fy;
+    const upY = rz * fx - rx * fz;
+    const upZ = rx * fy;
+
+    const tanHalf = Math.tan(this.fovY / 2);
+    const sx = ndcX * tanHalf * aspect;
+    const sy = ndcY * tanHalf;
+
+    const dirX = fx + rx * sx + upX * sy;
+    const dirY = fy + upY * sy;
+    const dirZ = fz + rz * sx + upZ * sy;
+
+    if (Math.abs(dirY) < 1e-6) return null;
+    const t = (planeY - eyeY) / dirY;
+    if (t <= 0) return null;
+
+    return [eyeX + dirX * t, planeY, eyeZ + dirZ * t];
   }
 }

@@ -62,6 +62,10 @@ export class AppUi {
         <div class="row rates"></div>
         <div class="count"></div>
       </div>
+      <div class="panel places">
+        <button class="focus-complex">Shinjuku complex</button>
+        <button class="focus-network">Whole network</button>
+      </div>
       <div class="panel legend"><div class="entries"></div></div>
       <div class="attribution"></div>
     `;
@@ -118,6 +122,65 @@ export class AppUi {
     }
   }
 
+  /**
+   * Vertical exaggeration toggle. It is a distortion, so it is a visible control
+   * rather than a hidden constant — and it says what it does when off, too.
+   */
+  setVerticalToggle(factor: number, onChange: (on: boolean) => void): void {
+    const host = document.querySelector('.places');
+    if (!host) return;
+
+    const label = document.createElement('label');
+    label.className = 'vtoggle';
+    label.title =
+      'A station complex is far wider than it is deep, so at true scale the ' +
+      'layering collapses into a plane. Stretching height makes it readable.';
+
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = true;
+
+    const text = document.createElement('span');
+    const sync = () => {
+      text.textContent = box.checked ? `depth ×${factor}` : 'true depth';
+    };
+    sync();
+
+    box.addEventListener('change', () => {
+      sync();
+      onChange(box.checked);
+    });
+
+    label.append(box, text);
+    host.appendChild(label);
+  }
+
+  /** Wire the two framing shortcuts. Search and a full selector arrive in M5. */
+  onFocus(complex: () => void, network: () => void): void {
+    document
+      .querySelector('.focus-complex')
+      ?.addEventListener('click', complex);
+    document
+      .querySelector('.focus-network')
+      ?.addEventListener('click', network);
+  }
+
+  private syntheticNote =
+    'Dimmed lines have no published timetable in this dataset.';
+
+  /**
+   * Say plainly how much of what is moving is invented. The viewer looks
+   * authoritative, so fabricated service must never pass for measured.
+   */
+  setSyntheticNote(count: number): void {
+    this.syntheticNote =
+      count > 0
+        ? 'Only Toei publishes timetables without an API key, so the other ' +
+          `${count} lines shown run FABRICATED schedules — a plausible regular ` +
+          'service, not real times. They are drawn lighter and thinner.'
+        : 'All lines shown run published timetables.';
+  }
+
   setLegend(entries: LegendEntry[], attribution: string[]): void {
     const host = document.querySelector('.legend .entries');
     if (!host) return;
@@ -133,9 +196,7 @@ export class AppUi {
     }
     const note = document.createElement('div');
     note.className = 'note';
-    note.textContent =
-      'Dimmed lines have no published timetable in this dataset, so no trains ' +
-      'are drawn on them. That is missing data, not absent service.';
+    note.textContent = this.syntheticNote;
     host.appendChild(note);
 
     const attr = document.querySelector('.attribution');

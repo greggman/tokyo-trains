@@ -3,7 +3,12 @@
  */
 import {loadStn} from './assets/stn.ts';
 import type {BasemapManifest} from './assets/stn-format.ts';
-import {Renderer, type LineGeometry} from './render/renderer.ts';
+import {
+  Renderer,
+  type LineGeometry,
+  type ComplexGeometry,
+  type ComplexPart,
+} from './render/renderer.ts';
 import {OrbitCamera} from './scene/camera.ts';
 import {Controls} from './scene/controls.ts';
 import {
@@ -12,17 +17,104 @@ import {
   type TrainPose,
 } from './transit/trains.ts';
 import {toServiceMoment, calendarCandidates, DAY_SEC} from './core/time.ts';
+import {geoToEnu} from './core/geo.ts';
 import {AppUi, type ClockState, type LegendEntry} from './ui/app.ts';
 
 /** Line widths in pixels, by style category. */
-const WIDTH = {coast: 1.5, river: 1.1, lake: 1.2, rail: 1.3, route: 2.6};
+const WIDTH = {
+  coast: 1.5,
+  river: 1.1,
+  lake: 1.2,
+  rail: 1.3,
+  route: 2.6,
+  synthetic: 1.7,
+};
 
 /**
  * Opacity by category. The ordering is the whole readability strategy at this
  * tier: scheduled routes read first, other rail sits behind them as network
  * context, water recedes furthest while still shaping the coastline.
  */
-const ALPHA = {coast: 0.85, river: 0.6, lake: 0.75, rail: 0.5, route: 1};
+const ALPHA = {
+  coast: 0.85,
+  river: 0.6,
+  lake: 0.75,
+  rail: 0.5,
+  route: 1,
+  /** Fabricated services are visibly lighter than published ones. */
+  synthetic: 0.62,
+};
+
+/**
+ * Zoom tiers (PLAN.md §2.4). The complex fades in as the camera closes on it and
+ * the flat network map fades back, so there is one continuous world rather than
+ * two modes. Distances in metres.
+ */
+const TIER = {complexNear: 400, complexFar: 3000};
+
+/** See xray.wgsl. Surfaced in the UI because it is a deliberate distortion. */
+const VERTICAL_EXAGGERATION = 4;
+
+/** X-ray palette by category: linear rgb, then baseAlpha / fresnel power / amount. */
+//
+// The weighting is deliberate and hard-won: platforms are 32-570 triangles each
+// while the concourse is ~9000, so equal alpha buries exactly the thing the view
+// exists to show. Platforms are the subject and read brightest; walls and floors
+// are the vessel; track is context.
+const XRAY_STYLE: Record<
+  string,
+  {color: [number, number, number]; alpha: number}
+> = {
+  wall: {color: [0.34, 0.58, 0.86], alpha: 0.14},
+  floor: {color: [0.22, 0.42, 0.66], alpha: 0.1},
+  platform: {color: [1.0, 0.72, 0.22], alpha: 0.95},
+  footway: {color: [0.34, 0.78, 0.66], alpha: 0.3},
+  steps: {color: [0.7, 0.55, 0.95], alpha: 0.4},
+  rail: {color: [0.85, 0.34, 0.4], alpha: 0.16},
+  entrance: {color: [0.95, 0.88, 0.42], alpha: 0.55},
+};
+
+interface ComplexManifest {
+  kind: 'complex';
+  id: string;
+  title: {ja: string; en: string};
+  center: [number, number];
+  bounds: [number, number, number, number, number, number];
+  subAreas: Array<{id: string; operator: string; kind: string; note: string}>;
+  parts: ComplexPart[];
+  attribution: string[];
+}
+
+function buildComplexGeometry(file: {
+  manifest: ComplexManifest;
+  f32(name: string): Float32Array;
+  u32(name: string): Uint32Array;
+}): ComplexGeometry {
+  const parts = file.manifest.parts;
+  const partColors = new Float32Array(parts.length * 4);
+  const partParams = new Float32Array(parts.length * 4);
+
+  for (let i = 0; i < parts.length; i++) {
+    const style = XRAY_STYLE[parts[i]!.category] ?? {
+      color: [0.5, 0.5, 0.5] as [number, number, number],
+      alpha: 0.25,
+    };
+    partColors.set(style.color, i * 4);
+    partParams[i * 4] = style.alpha;
+    partParams[i * 4 + 1] = 2.2; // fresnel power
+    partParams[i * 4 + 2] = 0.85; // fresnel amount
+    partParams[i * 4 + 3] = 1; // emphasis
+  }
+
+  return {
+    positions: file.f32('positions'),
+    normals: file.f32('normals'),
+    indices: file.u32('indices'),
+    parts,
+    partColors,
+    partParams,
+  };
+}
 
 function fail(message: string): never {
   const boot = document.querySelector('#boot');
@@ -58,24 +150,30 @@ function buildLineGeometry(
     styleColors.push(s.color[0], s.color[1], s.color[2], ALPHA[s.category]);
     styleWidths.push(WIDTH[s.category]);
   }
-  // Only rail styles are worth a legend row; water is self-evident.
-  for (const s of basemap.manifest.styles) {
-    if (s.category === 'rail' && !s.hasSchedule) {
-      legend.push({label: s.label, color: s.color, hasSchedule: false});
-    }
-  }
-
-  // Railways with timetables are drawn from the route geometry instead, so they
-  // sit on top and share exactly the polyline the trains run along.
+  // The basemap no longer contributes a legend row: it used to carry the "no
+  // timetable data" rail layer, and every rail line now comes from route
+  // geometry instead.
+  // Every railway is drawn from its own route geometry, so lines sit exactly
+  // where their trains run. Published services get full weight; fabricated ones
+  // are drawn lighter and thinner so measured and invented differ at a glance,
+  // and only published ones earn a legend row — 141 synthetic entries would bury
+  // the six real ones.
   const routeStyleBase = styleColors.length / 4;
   for (const r of routes.manifest.railways) {
-    styleColors.push(r.color[0], r.color[1], r.color[2], ALPHA.route);
-    styleWidths.push(WIDTH.route);
-    legend.push({
-      label: r.labelEn || r.label,
-      color: r.color,
-      hasSchedule: true,
-    });
+    styleColors.push(
+      r.color[0],
+      r.color[1],
+      r.color[2],
+      r.synthetic ? ALPHA.synthetic : ALPHA.route,
+    );
+    styleWidths.push(r.synthetic ? WIDTH.synthetic : WIDTH.route);
+    if (!r.synthetic) {
+      legend.push({
+        label: r.labelEn || r.label,
+        color: r.color,
+        hasSchedule: true,
+      });
+    }
   }
 
   const totalPoints = basemap.points.length / 2 + routes.points.length / 2;
@@ -87,14 +185,12 @@ function buildLineGeometry(
   const segments: number[] = [];
   const segmentStyle: number[] = [];
 
-  const scheduledRailways = new Set(routes.manifest.railways.map(r => r.id));
-
   for (let i = 0; i + 1 < basemap.starts.length; i++) {
     const style = basemap.styles[i]!;
     const descriptor = basemap.manifest.styles[style];
-    // Skip N02 geometry for lines we draw from route data, or they double up.
-    if (descriptor?.railway && scheduledRailways.has(descriptor.railway))
-      continue;
+    // Every rail line now comes from route geometry, so the basemap's own copy
+    // would only double each stroke and thicken it unevenly. Water only.
+    if (descriptor?.category === 'rail') continue;
     for (let p = basemap.starts[i]!; p + 1 < basemap.starts[i + 1]!; p++) {
       segments.push(p);
       segmentStyle.push(style);
@@ -153,9 +249,10 @@ async function main(): Promise<void> {
     );
   }
 
-  const [basemapFile, timetableFile] = await Promise.all([
+  const [basemapFile, timetableFile, complexFile] = await Promise.all([
     loadStn<BasemapManifest>('/assets/basemap.stn'),
     loadStn<TimetableManifest>('/assets/timetables.stn'),
+    loadStn<ComplexManifest>('/assets/complex-shinjuku.stn'),
   ]);
 
   const network = new Network(timetableFile);
@@ -175,6 +272,7 @@ async function main(): Promise<void> {
   );
 
   renderer.setLines(geometry);
+  renderer.setComplex(buildComplexGeometry(complexFile));
   renderer.initTrains(network.trainCount);
 
   // --- Clock -----------------------------------------------------------------
@@ -192,9 +290,15 @@ async function main(): Promise<void> {
       }
     },
   );
+
+  const syntheticCount = timetableFile.manifest.railways.filter(
+    r => r.synthetic,
+  ).length;
+  ui.setSyntheticNote(syntheticCount);
   ui.setLegend(legend, [
     ...timetableFile.manifest.attribution,
     ...basemapFile.manifest.attribution,
+    ...complexFile.manifest.attribution,
   ]);
   ui.sync();
 
@@ -208,6 +312,49 @@ async function main(): Promise<void> {
     pitch: 1.15,
   });
   new Controls(canvas, camera);
+
+  let verticalScale = VERTICAL_EXAGGERATION;
+  renderer.verticalScale = verticalScale;
+  ui.setVerticalToggle(VERTICAL_EXAGGERATION, on => {
+    verticalScale = on ? VERTICAL_EXAGGERATION : 1;
+    renderer.verticalScale = verticalScale;
+    // The camera works in exaggerated space, so rescale its height too or the
+    // view jumps off the model when the toggle flips.
+    camera.desired.targetY =
+      (camera.desired.targetY / camera.verticalScale) * verticalScale;
+    camera.current.targetY =
+      (camera.current.targetY / camera.verticalScale) * verticalScale;
+    camera.verticalScale = verticalScale;
+  });
+
+  const complexCenter = geoToEnu(
+    complexFile.manifest.center[0],
+    complexFile.manifest.center[1],
+  );
+  ui.onFocus(
+    () => {
+      // Only `desired` is set; the spring in camera.ts does the flight, which is
+      // why this and a user drag feel like the same mechanism.
+      Object.assign(camera.desired, {
+        targetX: complexCenter.x,
+        targetY: -12 * verticalScale,
+        targetZ: complexCenter.z,
+        // Low pitch on purpose: the point of an x-ray is the vertical stack, and
+        // from above a ten-level complex collapses into one busy plan view.
+        distance: 780,
+        pitch: 0.26,
+      });
+    },
+    () => {
+      Object.assign(camera.desired, {
+        targetX: 0,
+        targetY: 0,
+        targetZ: 0,
+        distance: 42_000,
+        pitch: 1.15,
+      });
+    },
+  );
 
   // --- Frame loop ------------------------------------------------------------
   const instanceData = new Float32Array(network.trainCount * 4);
@@ -224,10 +371,14 @@ async function main(): Promise<void> {
   const refreshCalendar = () => {
     const candidates = calendarCandidates(clock.day);
     calendarAllowed = new Uint8Array(network.trainCount);
-    for (let i = 0; i < network.trainCount; i++) {
+    for (let i = 0; i < network.publishedTrainCount; i++) {
       const id = network.calendarOf(i);
       calendarAllowed[i] = candidates.some(c => id.endsWith(`:${c}`)) ? 1 : 0;
     }
+    // Fabricated services run the same pattern every day: inventing a weekday /
+    // weekend distinction would be inventing a second layer of fiction on top of
+    // the first, and claiming knowledge the data does not contain.
+    calendarAllowed.fill(1, network.publishedTrainCount);
     calendarDay = clock.day.getTime();
   };
   refreshCalendar();
@@ -276,8 +427,28 @@ async function main(): Promise<void> {
     }
     renderer.updateTrains(instanceData, count);
 
+    // One continuous world: the complex fades up as the camera closes in and the
+    // network map fades back, with no mode switch anywhere.
+    const d = camera.current.distance;
+    const tier =
+      1 -
+      Math.min(
+        1,
+        Math.max(
+          0,
+          (d - TIER.complexNear) / (TIER.complexFar - TIER.complexNear),
+        ),
+      );
+    renderer.complexOpacity = tier * tier * (3 - 2 * tier);
+
     const viewProj = camera.computeViewProj(width / height);
-    renderer.render(viewProj, width, height, 1);
+    renderer.render(
+      viewProj,
+      width,
+      height,
+      renderer.complexOpacity,
+      camera.eye,
+    );
 
     uiAccumulator += dt;
     if (uiAccumulator > 0.1) {

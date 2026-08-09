@@ -1,0 +1,65 @@
+{
+  "$comment": [
+    "OSM level index -> metres. PLAN.md §2.3 argues this must be authored per",
+    "sub-area because level numbering is only locally consistent; the audit of the",
+    "fetched data bears that out — Marunouchi geometry appears at levels -1, -2 AND",
+    "-3, and Oedo at -2, -3, -4 and -7.",
+    "",
+    "What the audit ALSO showed is that a single uniform floor height reproduces the",
+    "published platform depths across the whole complex to within a couple of metres,",
+    "so the default below does most of the work and per-sub-area overrides are the",
+    "exception rather than the rule. Each entry cites what it was checked against.",
+    "",
+    "A depth without a source is a bug."
+  ],
+
+  "default": {
+    "metresPerLevelBelow": 5.5,
+    "metresPerLevelAbove": 5.0,
+    "floorThickness": 0.6,
+    "ceilingHeight": 4.2,
+    "source": [
+      "Validated against published platform depths using the OSM level of each",
+      "platform way in data/raw/osm/shinjuku.json:",
+      "  level -2 -> -11.0 m : Marunouchi 新宿 (M-08), published approx -10 m",
+      "  level -3 -> -16.5 m : Fukutoshin 新宿三丁目 (F-13) upper works",
+      "  level -4 -> -22.0 m : Oedo 新宿西口 (E-01), published approx -20 m",
+      "  level -5 -> -27.5 m : Toei Shinjuku / Keio New Line 新宿 (S-01), approx -25 m",
+      "  level -7 -> -38.5 m : Oedo 新宿 (E-27), published approx -36 m",
+      "Agreement is within ~2.5 m at every anchor, which is well inside the",
+      "tolerance that matters for reading the x-ray."
+    ]
+  },
+
+  "complexes": {
+    "shinjuku": {
+      "subAreas": {
+        "jr": {
+          "levelOffsetM": 0.0,
+          "note": "JR platforms sit essentially at grade; OSM puts them at level 0 with the Yamanote/Shonan-Shinjuku viaduct portions at +1.",
+          "source": "OSM level tags on JR platform ways; no offset needed."
+        },
+        "toei-oedo": {
+          "levelOffsetM": 0.0,
+          "note": "E-27 platform at OSM level -7 -> -38.5 m. The Oedo Line is Tokyo's deepest subway and Shinjuku is among its deeper stations.",
+          "source": "OSM level -7 on the 新宿 (都営地下鉄大江戸線) platform way; published depth approx -36 m."
+        },
+        "toei-oedo-nishiguchi": {
+          "levelOffsetM": 0.0,
+          "note": "E-01 platform at OSM level -4 -> -22 m. Much shallower than E-27 despite the same line and complex.",
+          "source": "OSM level -4 on the 新宿西口 (都営地下鉄大江戸線) platform way."
+        },
+        "keio-new": {
+          "levelOffsetM": 0.0,
+          "note": "新線新宿 platforms at OSM level -5 -> -27.5 m, shared with Toei Shinjuku Line.",
+          "source": "OSM level -5 on the 新宿 (都営地下鉄新宿線-京王新線) platform way."
+        },
+        "concourse": {
+          "levelOffsetM": 0.0,
+          "note": "Subnade, Metro Promenade and the west plaza all sit at OSM level -1 -> -5.5 m, which matches the usual first-basement depth for Tokyo underground malls.",
+          "source": "OSM level -1 carries 1914 ways here, the densest layer in the complex."
+        }
+      }
+    }
+  }
+}

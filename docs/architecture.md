@@ -119,6 +119,13 @@ chunk, one big line buffer, one instanced dot draw.
 - **Camera** relaxes its pitch clamp toward top-down as the tier blends out, but it is the same
   orbit camera with the same spring (§7).
 
+**Vertical exaggeration.** Complex geometry is stretched vertically (default ×4) in the x-ray
+vertex shader. A station complex is ~1.5 km wide and ~60 m deep — a 25:1 aspect — so at true
+scale the layering the view exists to show collapses into a plane. Normals are left unscaled so
+the fresnel term still reflects true surface orientation. It is a real distortion, so it is a
+labelled UI toggle rather than a hidden constant, and the camera's target height is rescaled with
+it so the view does not jump when it flips.
+
 ### 3.1 Pass sequence
 
 1. **Depth prepass (opaque only)** — terrain, ground plane, and any "focused" object. Gives us a
@@ -275,6 +282,13 @@ Shinjuku-nishiguchi into a 27.6 km leap. Resolve an id to the occurrence nearest
 stop — trains only ever move to an adjacent call, so nearest-to-previous is both correct and
 sufficient, and needs no search.
 
+**ODPT publishes `stationOrder`; N02 does not.** For the ~140 lines we have no key for, the
+running order has to be recovered from geometry. Sorting by straight-line distance fails on
+anything curved, so `orderStationsAlongLine` walks the track graph instead: snap every station
+to it, find the graph-farthest station from an arbitrary one, then sort by graph distance from
+that end — the standard double-sweep diameter trick. A loop with no true ends gets an arbitrary
+but self-consistent start, which is all the arc parameterisation needs.
+
 Station positions are currently snapped to the nearest route *vertex*, which costs up to 90 m of
 error. That is sub-pixel at network zoom but **not good enough for M3**, where platform-level
 placement needs the nearest point on the nearest segment, splitting the segment to insert it.
@@ -348,8 +362,26 @@ polyline once at build time to get its arc length, and the run interpolation is 
 The trapezoidal profile still applies; nobody can see the difference at 8 km, but reusing the
 code path means there is exactly one implementation to get right.
 
-Lines we have geometry for but no timetable simply contribute no trains — see §3.0 on making
-that visible rather than silent.
+Lines we have geometry for but no timetable get a **generated** service instead of being left
+dead. Only Toei publishes timetables on the key-free endpoint, so 141 of the 147 Kanto lines
+would otherwise show track with nothing on it, which reads as "no service" rather than "no data".
+
+The generator is stored, not its output. A synthetic railway carries only
+`{firstDepart, lastDepart, peakHeadway, offPeakHeadway, dwell, runSec[]}`, and trains are
+enumerated at runtime. Three reasons, in order of importance:
+
+1. **Honesty.** Fabricated services cannot be mistaken for measured ones by inspecting the
+   asset — there is no invented stop table to mistake for a real one.
+2. **Size.** Materialising them would add ~50,000 trains and ~800,000 stops to the bundle;
+   the parameters cost a few kilobytes.
+3. **Speed.** A regular service means "in service at t" is a contiguous slice of the departure
+   list, so the active set is two binary searches per railway instead of a scan over 50,000
+   trains. Measured: 60 fps with ~1,900 trains on screen.
+
+Synthetic trains run through the same `profileDistance` and `sampleRoute` as published ones. If
+they moved differently they would read as a separate class of object, and the only honest
+difference is where the numbers came from. They are drawn lighter and thinner, and the legend
+states the count and that the schedules are invented.
 
 ### 6.4 Cars
 
@@ -395,11 +427,20 @@ Applied to every scalar including `distance` and `fov`; yaw uses shortest-angle 
 gives the same lerp for user drags, inertia, and programmatic "fly to" — the last is
 just setting `desired` and letting the spring run. No animation system, no tweens.
 
-**Desktop:** LMB drag = orbit, RMB/middle drag = pan (target moves in the camera plane, scaled
-by distance), wheel = dolly toward the cursor ray, double-click = focus.
+**Desktop:** LMB drag = pan, shift-drag (or RMB/middle) = orbit, wheel = dolly **toward the
+cursor**. Pan-by-default matches how map applications behave, and this view is a map most of the
+time; orbiting is the rarer intent.
 
-**Touch:** 1 finger = orbit, 2 fingers = pinch dolly + two-finger drag pan + twist yaw. Track
-the gesture centroid so dolly is cursor-anchored. Add release inertia on orbit only.
+**Zoom-to-cursor** intersects the cursor ray with the horizontal plane through the orbit target,
+then pulls the target toward that anchor by the same factor the distance shrank, so the point
+under the pointer stays under the pointer. `groundPointAt` builds the ray from the camera basis
+rather than inverting the view-projection: fewer operations, no matrix inverse to maintain, and
+it cannot drift out of step with `computeViewProj` because both derive from the same pose. It
+reads `desired` rather than `current`, so a burst of wheel ticks composes into one motion instead
+of each tick fighting wherever the spring happens to be.
+
+**Touch:** 1 finger = pan, 2 fingers = pinch dolly + drag pan + twist yaw, tracking the gesture
+centroid.
 
 **Constraints:** pitch clamped to avoid gimbal flip; distance clamped per loaded bounds; target
 clamped to the region AABB expanded by a margin.

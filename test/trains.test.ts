@@ -130,22 +130,97 @@ describe(
       return network;
     };
 
-    test('loads six railways with ordered station arcs', async () => {
+    test('covers the whole Kanto network with ordered station arcs', async () => {
       const n = await load();
-      assert.equal(n.manifest.railways.length, 6);
+      const published = n.manifest.railways.filter(r => !r.synthetic);
+      const synthetic = n.manifest.railways.filter(r => r.synthetic);
+
+      assert.equal(
+        published.length,
+        6,
+        'Toei is all ODPT serves without a key',
+      );
+      assert.ok(synthetic.length > 100, `only ${synthetic.length} synthetic`);
+
       for (const r of n.manifest.railways) {
         assert.ok(
-          r.stations.length > 5,
+          r.stations.length >= 3,
           `${r.id} has ${r.stations.length} stations`,
         );
+        // Station order is published for Toei and recovered from the track graph
+        // for everything else; either way the arcs must advance monotonically or
+        // trains run backwards between stops.
         for (let i = 1; i < r.stations.length; i++) {
           assert.ok(
             r.stations[i]!.arc > r.stations[i - 1]!.arc,
             `${r.id} arcs must increase along station order`,
           );
         }
-        assert.ok(r.lengthM > 5000, `${r.id} is only ${r.lengthM} m long`);
+        assert.ok(r.lengthM > 400, `${r.id} is only ${r.lengthM} m long`);
       }
+    });
+
+    test('synthetic lines store generators, not invented trains', async () => {
+      const n = await load();
+      for (const r of n.manifest.railways) {
+        if (r.synthetic) {
+          assert.ok(r.service, `${r.id} is synthetic but has no parameters`);
+          assert.equal(
+            r.service.runSec.length,
+            r.stations.length - 1,
+            `${r.id} needs one run duration per hop`,
+          );
+        } else {
+          assert.equal(
+            r.service,
+            null,
+            `${r.id} is published, needs no generator`,
+          );
+        }
+      }
+      // Fabricated services exist only as parameters, so the stored stop table
+      // still covers exactly the published trains and nothing more.
+      assert.equal(n.publishedTrainCount, n.manifest.trainCount);
+      assert.ok(
+        n.trainCount > n.publishedTrainCount * 5,
+        'synthetic services should dominate the train count',
+      );
+    });
+
+    test('synthetic trains move continuously and stay on route', async () => {
+      const n = await load();
+      const pose: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const prev: TrainPose = {x: 0, z: 0, arc: 0, dwelling: false, railway: 0};
+      const active: number[] = [];
+      n.activeTrains(30000, () => true, active);
+
+      const syntheticActive = active.filter(t => n.isSynthetic(t));
+      assert.ok(
+        syntheticActive.length > 200,
+        `only ${syntheticActive.length} synthetic trains running`,
+      );
+
+      let checked = 0;
+      for (const train of syntheticActive.slice(0, 300)) {
+        let have = false;
+        for (let t = 30000; t < 30040; t++) {
+          if (!n.poseAt(train, t, pose)) {
+            have = false;
+            continue;
+          }
+          if (have) {
+            const step = Math.hypot(pose.x - prev.x, pose.z - prev.z);
+            assert.ok(
+              step < 40,
+              `synthetic train moved ${step.toFixed(1)} m/s`,
+            );
+            checked++;
+          }
+          Object.assign(prev, pose);
+          have = true;
+        }
+      }
+      assert.ok(checked > 1000, `only ${checked} samples`);
     });
 
     test('no train is in service at 04:00, many are at weekday rush', async () => {

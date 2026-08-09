@@ -106,8 +106,15 @@ export interface ServiceMoment {
 
 /** Split a wall-clock instant into its service day and offset. */
 export function toServiceMoment(when: Date): ServiceMoment {
+  // Milliseconds matter: `pose()` is continuous in t, so truncating to whole
+  // seconds here is what makes live trains visibly step once a second rather
+  // than glide. Nothing downstream needs to interpolate — it just needs a
+  // continuous clock.
   const secOfDay =
-    when.getHours() * 3600 + when.getMinutes() * 60 + when.getSeconds();
+    when.getHours() * 3600 +
+    when.getMinutes() * 60 +
+    when.getSeconds() +
+    when.getMilliseconds() / 1000;
   const day = new Date(when);
   day.setHours(0, 0, 0, 0);
 

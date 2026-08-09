@@ -8,8 +8,11 @@
 struct Camera {
   viewProj : mat4x4<f32>,
   viewport : vec2<f32>,
+  // 0 at network zoom, 1 inside a complex.
   tierBlend : f32,
-  _pad : f32,
+  verticalScale : f32,
+  eye : vec3<f32>,
+  _pad1 : f32,
 };
 
 struct Style {
@@ -70,7 +73,9 @@ fn vs(
   );
   let c = corner[vertexIndex];
 
-  let halfWidth = max(style.params.x, 1.0) * 0.5;
+  // Network lines thin down as a complex takes over the frame: at platform scale
+  // a 2.6 px schematic line would sit on top of the structure it represents.
+  let halfWidth = max(style.params.x * mix(1.0, 0.4, camera.tierBlend), 0.7) * 0.5;
   let screen = mix(screenA, screenB, c.x) + normal * halfWidth * c.y;
 
   let w = mix(wA, wB, c.x);
@@ -78,7 +83,7 @@ fn vs(
 
   var out : VertexOut;
   out.position = vec4<f32>(ndc * w, mix(clipA.z / wA, clipB.z / wB, c.x) * w, w);
-  out.color = style.color;
+  out.color = vec4<f32>(style.color.rgb, style.color.a * mix(1.0, 0.22, camera.tierBlend));
   return out;
 }
 

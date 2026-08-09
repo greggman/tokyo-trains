@@ -7,9 +7,14 @@ timetables and a user-controlled clock. No rendering libraries — WebGPU and We
 - **[docs/data-sources.md](docs/data-sources.md)** — data sources, licenses, gotchas
 - **[docs/architecture.md](docs/architecture.md)** — modules, formats, renderer, camera, streaming
 
-Status: **M1 complete** — the network view runs. 5600 Toei trains moving over a Kanto
-backdrop, driven entirely by published timetables and a clock you control.
-Next: M2, the Shinjuku complex x-ray.
+Status: **M2 complete, plus the full Kanto network.** 147 rail lines across every major operator,
+with ~1,900 trains moving at any weekday moment, over a coast/river/lake backdrop. Zooming in
+cross-fades to an x-ray of the Shinjuku complex, ten operators deep, from Seibu-Shinjuku at +9 m
+down to Oedo at −39 m. Next: M3, trains at platform level.
+
+**Only 6 of the 147 lines run published timetables.** ODPT serves Toei without an API key and
+nothing else, so the other 141 run *fabricated* schedules — a plausible regular service, not real
+times. They are drawn lighter and thinner and the legend says so.
 
 ## Quick start
 
@@ -22,9 +27,13 @@ npm run dev        # http://localhost:8080
 
 Needs a WebGPU-capable browser; there is no WebGL2 fallback yet.
 
-Drag to orbit, wheel to zoom, right-drag to pan. On touch: one finger orbits, two pinch, pan
-and twist. The clock panel scrubs through the service day and picks a date — holidays select
+Drag to pan, shift-drag (or right-drag) to orbit, wheel to zoom toward the pointer. On touch:
+one finger pans, two pinch, pan and twist. The clock panel scrubs through the service day and picks a date — holidays select
 the holiday timetable, so a Tuesday that happens to be 山の日 runs a Sunday service.
+
+"Shinjuku complex" flies you into the x-ray. Depth is exaggerated ×4 by default — a station
+complex is far wider than it is deep, so at true scale the layering is invisible — and the
+checkbox next to it turns that off.
 
 `npm run fetch` needs no API key or account. It takes a few minutes on a cold cache and
 is fully resumable — already-downloaded files are skipped.
@@ -39,9 +48,11 @@ is fully resumable — already-downloaded files are skipped.
 | `npm run fetch:odpt` | Timetables, stations, calendars, live trains |
 | `npm run fetch:n02` | Every rail line and station in Japan |
 | `npm run fetch:basemap` | Coastline, rivers, lakes for the network view |
+| `npm run fetch:osm` | Shinjuku complex indoor geometry from Overpass |
 | `npm run assets` | Build both `.stn` bundles from `data/raw/` |
 | `npm run build:basemap` | Coast/rivers/lakes/all-rail → `assets/basemap.stn` |
 | `npm run build:timetable` | Routes + schedules → `assets/timetables.stn` |
+| `npm run build:complex` | OSM indoor geometry → `assets/complex-shinjuku.stn` |
 | `npm run typecheck` | `tsc` over `src/` and `tools/` separately |
 | `npm run lint` / `npm run fix` | gts |
 | `npm test` | Node test runner |

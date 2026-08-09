@@ -6,7 +6,9 @@ struct Camera {
   viewProj : mat4x4<f32>,
   viewport : vec2<f32>,
   tierBlend : f32,
-  _pad : f32,
+  verticalScale : f32,
+  eye : vec3<f32>,
+  _pad1 : f32,
 };
 
 @group(0) @binding(0) var<uniform> camera : Camera;
@@ -46,8 +48,9 @@ fn vs(
   let w = max(clip.w, 1e-6);
 
   // A stopped train reads as slightly larger, so platforms visibly pulse as
-  // services call rather than everything sliding uniformly.
-  let sizePx = mix(5.0, 7.0, inst.w);
+  // services call rather than everything sliding uniformly. Dots shrink a little
+  // once a complex fills the frame, where the structure is the subject.
+  let sizePx = mix(4.0, 5.6, inst.w) * mix(1.0, 0.75, camera.tierBlend);
   let offset = c * sizePx / (camera.viewport * 0.5) * w;
 
   var out : VertexOut;

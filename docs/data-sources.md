@@ -248,9 +248,30 @@ strongest (the malls), so the two are complementary rather than redundant.
 
 ### 3.2 Gotchas
 
-- Indoor coverage is **uneven across the complex** — it varies operator by operator, so audit it
-  per sub-area rather than forming one impression of "Shinjuku". Plan for a hand-authored patch
-  overlay (`data/curated/patches/<complex>.json`) merged on top of OSM.
+- Indoor coverage is **uneven by depth, not randomly**, which is better news than expected.
+  Measured over the fetched Shinjuku bbox (26,041 elements, 5,951 unique ways):
+
+  | OSM level | ways | dominant content |
+  | --- | --- | --- |
+  | +1 | 315 | rooms, steps |
+  | 0 | 1114 | footways, walls, JR track |
+  | **-1** | **1914** | **1274 walls — the main concourse layer** |
+  | -2 | 436 | walls, footways |
+  | -3 | 106 | walls, steps |
+  | -4 / -5 / -7 | 25 / 13 / 7 | little more than the platform itself |
+
+  Every operator is present with a `stop_area` relation (JR has 229 members, Marunouchi 70,
+  both Oedo stations, Keio, Keio New Line, Odakyu, Seibu, all three at Shinjuku-sanchome), so
+  the *identity* of every box is recoverable even where its geometry is thin.
+
+- **The useful mass is not platforms.** There are only 36 `railway=platform` ways in the whole
+  complex, against 1659 `indoor=wall`, 696 closed footprints and 2034 footways. A generator
+  built around platform polygons would find almost nothing; walls carry the image.
+
+- **This revises PLAN.md §2.2's assumption** that PLATEAU's 地下街 model is the primary source
+  for the connective tissue. OSM's level -1 layer already covers the underground concourses
+  densely. PLATEAU remains valuable for the retail malls and for cross-checking depths, but it
+  is an enrichment rather than a prerequisite.
 - **`level` is only locally consistent.** Different operators' boxes were surveyed by different
   mappers against different reference floors; `level=-2` in the Odakyu box and `level=-2` under
   Metro Promenade are not the same elevation. Resolve levels per sub-area via `levels.json`,
@@ -259,7 +280,22 @@ strongest (the malls), so the two are complementary rather than redundant.
 - Ways are 2D. All height comes from us.
 - Watch for the two Oedo stations and the Keio New Line / Toei Shinjuku Line adjacency — these
   are the places where OSM's own naming is genuinely ambiguous and where a
-  match-station-by-name shortcut will silently produce wrong geometry.
+  match-station-by-name shortcut will silently produce wrong geometry. Concretely: the bare
+  `stop_area` name **新宿** is shared by JR, Odakyu and Keio, so sub-areas must be resolved by
+  `operator` first and by name only when it is unambiguous.
+
+### 3.4 Two Overpass traps
+
+Both cost real debugging time and neither announces itself:
+
+- **Every element is returned twice.** `out body` emits the tagged copy and `out skel qt`
+  emits an untagged skeleton afterwards. Building a map by id with last-write-wins silently
+  strips the tags off almost everything — the symptom is a classifier that suddenly matches
+  nothing. Prefer whichever copy has tags.
+- **Ways are returned whole.** Recursion pulls in every node of any way that touches the bbox,
+  so a single rail line drags the model kilometres past the area of interest. Testing that a way
+  *touches* the bbox is not enough; the geometry has to be clipped. Unclipped, the Shinjuku
+  complex builds 6.6 km across instead of 1.5.
 
 ### 3.3 License — ODbL, share-alike
 
@@ -398,6 +434,23 @@ default elsewhere.
 
 Match N02 line records to ODPT railways by operator + line name, with a hand-maintained
 override table for the mismatches — this join is fuzzy and will need eyes on it.
+
+## 5.6.1 Synthetic services for the lines we cannot license
+
+The Kanto window holds **147 rail lines with three or more stations** (2,339 stations), covering
+every operator of interest: JR East (36 lines), Seibu (10), Tokyo Metro (10), Tobu (10), Tokyu
+(9), Keisei (7), Toei (6), Keikyu (5), Keio (4), Odakyu (3), plus Yokohama, Sotetsu, Tsukuba
+Express, Yurikamome, Rinkai and the rest.
+
+ODPT serves timetables for **6** of them. The other 141 are drawn with **fabricated** schedules —
+a plausible regular service — because track with nothing on it reads as "no service" rather than
+"no data", which is the more misleading of the two errors.
+
+Line colours for those 141 come from a per-operator table, not per-line liveries: a line-accurate
+palette would need a source we do not have, and inventing one would look more authoritative than
+it deserves.
+
+See docs/architecture.md §6.3.5 for why the generator is stored rather than its output.
 
 ## 5.7 Synthetic fixtures
 

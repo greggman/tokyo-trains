@@ -58,7 +58,43 @@ export const railJoinKey = (operator: string, line: string) =>
   `${operator} ${line}`;
 
 /** Lines we have geometry but no timetable for. Drawn dimmed; never left blank. */
-export const UNSCHEDULED_COLOR = '#4A5A70';
+export const UNSCHEDULED_COLOR = '#607C9E';
+
+/**
+ * Fallback colour per N02 operator name, for the ~140 Kanto lines ODPT does not
+ * serve us. These are the operators' broad corporate identities rather than
+ * per-line liveries — a line-accurate palette would need a source we do not have,
+ * and inventing one would look more authoritative than it deserves.
+ */
+const OPERATOR_COLORS: Array<[string, string]> = [
+  ['東日本旅客鉄道', '#4FA33F'],
+  ['東海旅客鉄道', '#F49800'],
+  ['東京地下鉄', '#00A7DB'],
+  ['東京都', '#B0BF2A'],
+  ['東武鉄道', '#0B308E'],
+  ['西武鉄道', '#0067C0'],
+  ['京成電鉄', '#1B62A8'],
+  ['京王電鉄', '#DD0077'],
+  ['小田急電鉄', '#0071BC'],
+  ['東急電鉄', '#DA0442'],
+  ['京浜急行電鉄', '#00BFFF'],
+  ['相模鉄道', '#0067C0'],
+  ['横浜市', '#0B7DC3'],
+  ['首都圏新都市鉄道', '#0B308E'],
+  ['東京臨海高速鉄道', '#005BAC'],
+  ['ゆりかもめ', '#0089CF'],
+  ['埼玉高速鉄道', '#00AC9A'],
+  ['北総鉄道', '#0B308E'],
+  ['新京成電鉄', '#EA5504'],
+  ['関東鉄道', '#7B7B7B'],
+];
+
+export function operatorColor(operator: string): string {
+  for (const [name, color] of OPERATOR_COLORS) {
+    if (operator.includes(name)) return color;
+  }
+  return UNSCHEDULED_COLOR;
+}
 
 export function hexToLinear(hex: string): [number, number, number] {
   const n = parseInt(hex.slice(1), 16);

@@ -7,12 +7,35 @@
  */
 import type {StnFile} from '../assets/stn.ts';
 
+/**
+ * Generating parameters for a fabricated service.
+ *
+ * Only Toei publishes timetables on the key-free endpoint, so every other Kanto
+ * line gets a plausible regular service instead of being left visibly dead. The
+ * asset stores these parameters rather than ~50,000 invented trains: it keeps the
+ * bundle small, and it means fabricated services cannot be mistaken for measured
+ * ones simply by looking at the data.
+ */
+export interface SyntheticService {
+  firstDepartSec: number;
+  lastDepartSec: number;
+  peakHeadwaySec: number;
+  offPeakHeadwaySec: number;
+  dwellSec: number;
+  /** Seconds for each inter-station run, in station order. */
+  runSec: number[];
+}
+
 export interface RailwayInfo {
   id: string;
   label: string;
   labelEn: string;
+  operator: string;
   color: [number, number, number];
   lengthM: number;
+  /** True when `service` is fabricated rather than published. */
+  synthetic: boolean;
+  service: SyntheticService | null;
   stations: Array<{
     id: string;
     title: string;
@@ -75,6 +98,31 @@ export class Network {
   private readonly firstDeparture: Uint32Array;
   private readonly lastArrival: Uint32Array;
 
+  /**
+   * Synthetic services, expanded just enough to index into.
+   *
+   * Each direction gets a departure list and per-station time offsets from the
+   * start of a trip. A train is then (railway, direction, departure index), and
+   * the whole set in service at time t is a contiguous slice of the departure
+   * list — a binary search rather than a scan over tens of thousands of trains.
+   */
+  private readonly synthetic: Array<{
+    railway: number;
+    departures: Float64Array;
+    /** Per direction: arrival and departure offsets per stop, and stop order. */
+    dirs: Array<{
+      arrive: Float64Array;
+      depart: Float64Array;
+      station: Uint16Array;
+    }>;
+    tripSec: number;
+    /** First virtual train index for this railway. */
+    base: number;
+  }> = [];
+
+  private readonly realTrainCount: number;
+  private readonly totalTrainCount: number;
+
   constructor(file: StnFile<TimetableManifest>) {
     this.manifest = file.manifest;
     this.routePoints = file.f32('routePoints');
@@ -106,10 +154,69 @@ export class Network {
         (a, b) => this.firstDeparture[a]! - this.firstDeparture[b]!,
       ),
     );
+
+    this.realTrainCount = n;
+    let base = n;
+    for (let r = 0; r < this.manifest.railways.length; r++) {
+      const service = this.manifest.railways[r]!.service;
+      if (!service || service.runSec.length === 0) continue;
+
+      const stops = service.runSec.length + 1;
+      const dirs = [0, 1].map(dir => {
+        const arrive = new Float64Array(stops);
+        const depart = new Float64Array(stops);
+        const station = new Uint16Array(stops);
+        let t = 0;
+        for (let i = 0; i < stops; i++) {
+          // Direction 1 runs the station order backwards, reusing the same
+          // per-hop durations in reverse.
+          station[i] = dir === 0 ? i : stops - 1 - i;
+          if (i > 0) {
+            const hop =
+              dir === 0
+                ? service.runSec[i - 1]!
+                : service.runSec[stops - 1 - i]!;
+            t += hop;
+          }
+          arrive[i] = t;
+          depart[i] = i === stops - 1 ? t : t + service.dwellSec;
+          t = depart[i]!;
+        }
+        return {arrive, depart, station};
+      });
+
+      const tripSec = dirs[0]!.arrive[stops - 1]!;
+
+      const departures: number[] = [];
+      for (let t = service.firstDepartSec; t <= service.lastDepartSec; ) {
+        departures.push(t);
+        t += isPeak(t) ? service.peakHeadwaySec : service.offPeakHeadwaySec;
+      }
+
+      this.synthetic.push({
+        railway: r,
+        departures: Float64Array.from(departures),
+        dirs,
+        tripSec,
+        base,
+      });
+      base += departures.length * 2;
+    }
+    this.totalTrainCount = base;
   }
 
+  /** Total including fabricated services. */
   get trainCount(): number {
-    return this.manifest.trainCount;
+    return this.totalTrainCount;
+  }
+
+  /** Only the published ones. */
+  get publishedTrainCount(): number {
+    return this.realTrainCount;
+  }
+
+  isSynthetic(train: number): boolean {
+    return train >= this.realTrainCount;
   }
 
   railwayOf(train: number): number {
@@ -139,6 +246,36 @@ export class Network {
       if (!calendar(train)) continue;
       out.push(train);
     }
+
+    // Synthetic services are regular, so "in service now" is a contiguous slice
+    // of the departure list: everything that left within the last trip duration.
+    // Two binary searches per railway instead of a scan over ~50,000 trains.
+    for (const s of this.synthetic) {
+      const lo = lowerBound(s.departures, t - s.tripSec);
+      const hi = upperBound(s.departures, t);
+      for (let dir = 0; dir < 2; dir++) {
+        const dirBase = s.base + dir * s.departures.length;
+        for (let i = lo; i < hi; i++) out.push(dirBase + i);
+      }
+    }
+  }
+
+  /** Decompose a virtual train index into its synthetic service. */
+  private resolveSynthetic(train: number): {
+    entry: (typeof this.synthetic)[number];
+    dir: number;
+    departure: number;
+  } | null {
+    // Few enough railways that a linear scan beats the indirection of a search.
+    for (const entry of this.synthetic) {
+      const span = entry.departures.length * 2;
+      if (train < entry.base || train >= entry.base + span) continue;
+      const local = train - entry.base;
+      const dir = local < entry.departures.length ? 0 : 1;
+      const index = local - dir * entry.departures.length;
+      return {entry, dir, departure: entry.departures[index]!};
+    }
+    return null;
   }
 
   /**
@@ -217,6 +354,9 @@ export class Network {
    * Returns false when the train is not in service, leaving `out` untouched.
    */
   poseAt(train: number, t: number, out: TrainPose): boolean {
+    if (train >= this.realTrainCount)
+      return this.poseAtSynthetic(train, t, out);
+
     const first = this.trainStarts[train]!;
     const last = this.trainStarts[train + 1]! - 1;
     if (t < this.stopDepart[first]! || t > this.stopArrive[last]!) return false;
@@ -268,4 +408,85 @@ export class Network {
     );
     return true;
   }
+
+  /**
+   * Same motion model as a published train, driven by generated times.
+   *
+   * Deliberately shares `profileDistance` and `sampleRoute` with the real path:
+   * if fabricated services moved differently they would read as a separate class
+   * of object, and the only honest difference is where the numbers came from.
+   */
+  private poseAtSynthetic(train: number, t: number, out: TrainPose): boolean {
+    const resolved = this.resolveSynthetic(train);
+    if (!resolved) return false;
+
+    const {entry, dir, departure} = resolved;
+    const rel = t - departure;
+    if (rel < 0 || rel > entry.tripSec) return false;
+
+    const {arrive, depart, station} = entry.dirs[dir]!;
+    const arcs = this.stationArcs[entry.railway]!;
+    out.railway = entry.railway;
+
+    let lo = 0;
+    let hi = arrive.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (arrive[mid]! <= rel) lo = mid;
+      else hi = mid - 1;
+    }
+
+    const arcHere = arcs[station[lo]!]!;
+    if (rel <= depart[lo]! || lo >= arrive.length - 1) {
+      out.dwelling = true;
+      this.sampleRoute(entry.railway, arcHere, out);
+      return true;
+    }
+
+    const arcNext = arcs[station[lo + 1]!]!;
+    const signedDistance = arcNext - arcHere;
+    const travelled = Network.profileDistance(
+      Math.abs(signedDistance),
+      arrive[lo + 1]! - depart[lo]!,
+      rel - depart[lo]!,
+    );
+
+    out.dwelling = false;
+    this.sampleRoute(
+      entry.railway,
+      arcHere + Math.sign(signedDistance) * travelled,
+      out,
+    );
+    return true;
+  }
+}
+
+/** Peak-hour test for synthetic headways; seconds since the 03:00 service start. */
+function isPeak(sec: number): boolean {
+  const hour = ((sec + 3 * 3600) / 3600) % 24;
+  return (hour >= 7 && hour < 9.5) || (hour >= 17 && hour < 19.5);
+}
+
+/** First index with value >= target. */
+function lowerBound(values: Float64Array, target: number): number {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (values[mid]! < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** First index with value > target. */
+function upperBound(values: Float64Array, target: number): number {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (values[mid]! <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }

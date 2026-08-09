@@ -7,6 +7,7 @@ import puppeteer from 'puppeteer';
 const out = process.argv[2] ?? '/tmp/t-subway.png';
 const setSec = process.argv[3];
 const setDate = process.argv[4];
+const focus = process.argv[5];
 
 const browser = await puppeteer.launch({
   headless: true,
@@ -29,6 +30,11 @@ if (setDate !== undefined) {
     el.dispatchEvent(new Event('change', {bubbles: true}));
   }, setDate);
   await new Promise(r => setTimeout(r, 600));
+}
+
+if (focus === 'complex') {
+  await page.evaluate(() => document.querySelector('.focus-complex').click());
+  await new Promise(r => setTimeout(r, 2500));
 }
 
 if (setSec !== undefined) {

@@ -4,6 +4,9 @@
  * Both paths write only to `camera.desired`; the spring in camera.ts does all
  * the motion. That is what makes desktop and mobile feel the same and keeps
  * "fly to" from fighting a drag.
+ *
+ * Drag pans and shift-drag orbits, matching how map applications behave — this
+ * view is a map most of the time, and orbiting is the rarer intent.
  */
 import type {OrbitCamera} from './camera.ts';
 
@@ -20,8 +23,7 @@ export class Controls {
   private lastCentroid: Pointer | null = null;
   private lastSpread = 0;
   private lastAngle = 0;
-  /** Set once a two-finger gesture starts, so it cannot be read as an orbit. */
-  private gesture: 'none' | 'orbit' | 'multi' = 'none';
+  private gesture: 'none' | 'drag' | 'multi' = 'none';
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -59,7 +61,7 @@ export class Controls {
   private readonly onDown = (e: PointerEvent) => {
     this.canvas.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
-    this.gesture = this.pointers.size >= 2 ? 'multi' : 'orbit';
+    this.gesture = this.pointers.size >= 2 ? 'multi' : 'drag';
     this.lastCentroid = this.centroid();
     const s = this.spreadAndAngle();
     this.lastSpread = s.spread;
@@ -92,6 +94,12 @@ export class Controls {
     d.targetZ += (dxPixels * sin + dyPixels * cos * forwardScale) * scale;
   }
 
+  private orbit(dxPixels: number, dyPixels: number): void {
+    const d = this.camera.desired;
+    d.yaw -= dxPixels * ORBIT_SPEED;
+    d.pitch += dyPixels * ORBIT_SPEED;
+  }
+
   private readonly onMove = (e: PointerEvent) => {
     const p = this.pointers.get(e.pointerId);
     if (!p) return;
@@ -117,23 +125,48 @@ export class Controls {
 
       this.lastSpread = spread;
       this.lastAngle = angle;
-    } else if (this.gesture === 'orbit') {
-      // Right or middle button pans on desktop; left button orbits.
-      if (e.buttons & 6) {
-        this.pan(dx, dy);
-      } else {
-        d.yaw -= dx * ORBIT_SPEED;
-        d.pitch += dy * ORBIT_SPEED;
-      }
+    } else if (this.gesture === 'drag') {
+      // Shift, or a right/middle button, switches the drag to orbiting.
+      const wantsOrbit = e.shiftKey || (e.buttons & 6) !== 0;
+      if (wantsOrbit) this.orbit(dx, dy);
+      else this.pan(dx, dy);
     }
 
     this.lastCentroid = centroid;
   };
 
+  /**
+   * Dolly toward whatever is under the cursor, so zooming acts like a magnifier
+   * on the thing being looked at rather than always converging on screen centre.
+   *
+   * The anchor is the intersection of the cursor ray with the horizontal plane
+   * through the orbit target; after scaling the distance, the target is moved so
+   * that anchor stays put on screen.
+   */
   private readonly onWheel = (e: WheelEvent) => {
     e.preventDefault();
+    const d = this.camera.desired;
+
     // deltaMode 1 is lines, 2 is pages; normalise to something pixel-ish.
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1;
-    this.camera.desired.distance *= Math.exp(e.deltaY * unit * WHEEL_SPEED);
+    const before = d.distance;
+    d.distance *= Math.exp(e.deltaY * unit * WHEEL_SPEED);
+    this.camera.clamp(d);
+    const ratio = d.distance / before;
+    if (ratio === 1) return;
+
+    const rect = this.canvas.getBoundingClientRect();
+    const anchor = this.camera.groundPointAt(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      1 - ((e.clientY - rect.top) / rect.height) * 2,
+      rect.width / rect.height,
+      d.targetY,
+    );
+    if (!anchor) return;
+
+    // Keep the anchor fixed: pull the target toward it by the same factor the
+    // distance shrank by.
+    d.targetX = anchor[0] + (d.targetX - anchor[0]) * ratio;
+    d.targetZ = anchor[2] + (d.targetZ - anchor[2]) * ratio;
   };
 }

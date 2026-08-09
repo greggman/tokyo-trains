@@ -1,0 +1,149 @@
+{
+  "$comment": [
+    "The spine of the project (PLAN.md §2.1). Hand-authored and reviewed: complex",
+    "membership is walkable underground connectivity and cannot be derived from",
+    "distance, name, or shared line. Sub-area ids are matched against OSM stop_area",
+    "relation names and operator tags by tools/build-complex.ts.",
+    "",
+    "EXCLUDED ON PURPOSE: 西新宿 (Marunouchi M-07) and 都庁前 (Oedo E-28). They are",
+    "connected to each other but NOT to Shinjuku, so they form their own complex —",
+    "even though Tochomae is closer to Shinjuku than Shinjuku-sanchome is, and sits",
+    "on a line that serves Shinjuku twice. See docs/data-sources.md §0.1."
+  ],
+  "complexes": [
+    {
+      "id": "shinjuku",
+      "title": {"ja": "新宿駅", "en": "Shinjuku Station"},
+      "center": [35.6896, 139.7006],
+      "bbox": [35.6835, 139.6935, 35.6975, 139.7095],
+      "subAreas": [
+        {
+          "id": "jr",
+          "operator": "JR East",
+          "kind": "station",
+          "osmStopArea": ["新宿"],
+          "osmOperator": ["東日本旅客鉄道", "東日本旅客鉄道;JR東日本"],
+          "stations": ["odpt.Station:JR-East.Yamanote.Shinjuku"],
+          "note": "Platforms 1-16: Yamanote, Chuo Rapid, Chuo-Sobu, Saikyo, Shonan-Shinjuku"
+        },
+        {
+          "id": "odakyu",
+          "operator": "Odakyu",
+          "kind": "station",
+          "osmStopArea": ["新宿"],
+          "osmOperator": ["小田急電鉄"],
+          "stations": ["odpt.Station:Odakyu.Odawara.Shinjuku"],
+          "note": "Terminal. Two stacked platform decks: ground (level 0/1) and basement (level -1)"
+        },
+        {
+          "id": "keio",
+          "operator": "Keio",
+          "kind": "station",
+          "osmStopArea": ["新宿"],
+          "osmOperator": ["京王電鉄"],
+          "stations": ["odpt.Station:Keio.Keio.Shinjuku"],
+          "note": "Terminal, underground west side, OSM levels -2/-3"
+        },
+        {
+          "id": "keio-new",
+          "operator": "Keio",
+          "kind": "station",
+          "osmStopArea": ["新宿 (都営地下鉄新宿線-京王新線)"],
+          "stations": ["odpt.Station:Keio.KeioNew.Shinjuku"],
+          "note": "新線新宿. Separate deeper platforms at OSM level -5; through-runs onto Toei Shinjuku"
+        },
+        {
+          "id": "toei-shinjuku",
+          "operator": "Toei",
+          "kind": "station",
+          "osmStopArea": ["新宿 (都営地下鉄新宿線-京王新線)"],
+          "stations": ["odpt.Station:Toei.Shinjuku.Shinjuku"],
+          "note": "S-01. Physically shares the Keio New Line platforms"
+        },
+        {
+          "id": "metro-marunouchi",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": ["新宿 (東京メトロ丸ノ内線)"],
+          "stations": ["odpt.Station:TokyoMetro.Marunouchi.Shinjuku"],
+          "note": "M-08"
+        },
+        {
+          "id": "toei-oedo",
+          "operator": "Toei",
+          "kind": "station",
+          "osmStopArea": ["新宿 (都営地下鉄大江戸線)"],
+          "stations": ["odpt.Station:Toei.Oedo.Shinjuku"],
+          "note": "E-27. Deepest in the complex, OSM level -7"
+        },
+        {
+          "id": "toei-oedo-nishiguchi",
+          "operator": "Toei",
+          "kind": "station",
+          "osmStopArea": ["新宿西口 (都営地下鉄大江戸線)"],
+          "stations": ["odpt.Station:Toei.Oedo.ShinjukuNishiguchi"],
+          "note": "E-01. A SECOND, separately named Oedo station in the same complex, ~540 m from E-27"
+        },
+        {
+          "id": "seibu",
+          "operator": "Seibu",
+          "kind": "station",
+          "osmStopArea": ["西武新宿"],
+          "osmOperator": ["西武鉄道"],
+          "stations": ["odpt.Station:Seibu.SeibuShinjuku.SeibuShinjuku"],
+          "note": "Joined to the rest only via 新宿サブナード"
+        },
+        {
+          "id": "sanchome-marunouchi",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": ["新宿三丁目 (東京メトロ丸ノ内線)"],
+          "stations": ["odpt.Station:TokyoMetro.Marunouchi.ShinjukuSanchome"],
+          "note": "M-09"
+        },
+        {
+          "id": "sanchome-fukutoshin",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": ["新宿三丁目 (東京メトロ副都心線)"],
+          "stations": ["odpt.Station:TokyoMetro.Fukutoshin.ShinjukuSanchome"],
+          "note": "F-13"
+        },
+        {
+          "id": "sanchome-shinjuku",
+          "operator": "Toei",
+          "kind": "station",
+          "osmStopArea": ["新宿三丁目 (都営地下鉄新宿線)"],
+          "stations": ["odpt.Station:Toei.Shinjuku.ShinjukuSanchome"],
+          "note": "S-02"
+        },
+        {
+          "id": "busta",
+          "operator": "-",
+          "kind": "terminal",
+          "osmStopArea": ["バスタ新宿", "新宿駅西口バス乗り場"],
+          "stations": [],
+          "note": "Busta Shinjuku at the New South exit, plus the west exit bus terminal"
+        },
+        {
+          "id": "concourse",
+          "operator": "-",
+          "kind": "passage",
+          "osmStopArea": [],
+          "stations": [],
+          "note": "Everything else: Subnade, Metro Promenade, Keio Mall, Odakyu Ace, the west underground plaza, and the connecting corridors. This is the connective tissue that makes the complex one structure."
+        }
+      ],
+      "excluded": [
+        {
+          "id": "nishi-shinjuku",
+          "reason": "Marunouchi M-07. Not underground-connected to Shinjuku; connects to Tochomae instead."
+        },
+        {
+          "id": "tochomae",
+          "reason": "Oedo E-28. Not underground-connected to Shinjuku despite being closer than Shinjuku-sanchome."
+        }
+      ]
+    }
+  ]
+}

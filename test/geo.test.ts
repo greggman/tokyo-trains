@@ -7,6 +7,7 @@ import {
   ORIGIN_LAT,
   ORIGIN_LON,
 } from '../src/core/geo.ts';
+import {OrbitCamera} from '../src/scene/camera.ts';
 
 /** Planar distance between two geodetic points as the projection sees them. */
 function projected(
@@ -94,5 +95,51 @@ describe('ENU projection', () => {
       Math.abs(planar - truth) / truth < 3e-4,
       'relative error too large',
     );
+  });
+});
+
+describe('camera picking', () => {
+  test('the screen centre ray lands on the orbit target', () => {
+    const camera = new OrbitCamera({
+      targetX: 120,
+      targetY: -8,
+      targetZ: -340,
+      distance: 900,
+      yaw: 0.7,
+      pitch: 0.4,
+    });
+    const hit = camera.groundPointAt(0, 0, 16 / 9, camera.desired.targetY);
+    assert.ok(hit, 'centre ray should hit the target plane');
+    assert.ok(Math.abs(hit[0] - 120) < 0.01, `x ${hit[0]}`);
+    assert.ok(Math.abs(hit[2] + 340) < 0.01, `z ${hit[2]}`);
+  });
+
+  test('off-centre rays move the hit in the expected screen direction', () => {
+    // Yaw 0 looks north (-z), so screen right is +x and screen up is -z.
+    const camera = new OrbitCamera({
+      targetX: 0,
+      targetY: 0,
+      targetZ: 0,
+      distance: 1000,
+      yaw: 0,
+      pitch: 0.5,
+    });
+    const right = camera.groundPointAt(0.5, 0, 1, 0);
+    const up = camera.groundPointAt(0, 0.5, 1, 0);
+    assert.ok(right && up);
+    assert.ok(right[0] > 1, `right ray should move +x, got ${right[0]}`);
+    assert.ok(up[2] < -1, `up ray should move -z, got ${up[2]}`);
+  });
+
+  test('rays above the horizon miss the plane instead of returning nonsense', () => {
+    const camera = new OrbitCamera({
+      targetX: 0,
+      targetY: 0,
+      targetZ: 0,
+      distance: 1000,
+      yaw: 0,
+      pitch: 0.1,
+    });
+    assert.equal(camera.groundPointAt(0, 1, 1, 0), null);
   });
 });

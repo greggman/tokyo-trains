@@ -9,12 +9,37 @@
  */
 import linesWgsl from './shaders/lines.wgsl';
 import trainsWgsl from './shaders/trains.wgsl';
+import xrayWgsl from './shaders/xray.wgsl';
+import compositeWgsl from './shaders/composite.wgsl';
 
-/** Matches the Camera struct in both shaders: mat4 + vec2 + f32 + pad. */
-const CAMERA_BYTES = 16 * 4 + 4 * 4;
+/** Matches the Camera struct: mat4 + vec2 + f32 + pad + vec3 eye + pad. */
+const CAMERA_BYTES = 16 * 4 + 4 * 4 + 4 * 4;
+
+/** Matches Part in xray.wgsl: vec4 colour + vec4 params. */
+const PART_BYTES = 8 * 4;
 
 /** Matches Style in lines.wgsl: vec4 colour + vec4 params. */
 const STYLE_BYTES = 8 * 4;
+
+export interface ComplexPart {
+  subArea: string;
+  category: string;
+  indexOffset: number;
+  indexCount: number;
+  minY: number;
+  maxY: number;
+}
+
+export interface ComplexGeometry {
+  positions: Float32Array;
+  normals: Float32Array;
+  indices: Uint32Array;
+  parts: ComplexPart[];
+  /** Per part: linear rgb + unused alpha slot. */
+  partColors: Float32Array;
+  /** Per part: baseAlpha, fresnelPower, fresnelAmount, emphasis. */
+  partParams: Float32Array;
+}
 
 export interface LineGeometry {
   /** Interleaved ENU x,z. */
@@ -46,6 +71,28 @@ export class Renderer {
   private trainBuffer!: GPUBuffer;
   private trainCapacity = 0;
   private trainCount = 0;
+
+  private xrayPipeline?: GPURenderPipeline;
+  private xrayBind?: GPUBindGroup;
+  private xrayPosition?: GPUBuffer;
+  private xrayNormal?: GPUBuffer;
+  private xrayIndex?: GPUBuffer;
+  private xrayParts?: GPUBuffer;
+  private xrayPartData?: Float32Array;
+  private complexParts: ComplexPart[] = [];
+
+  private compositePipeline?: GPURenderPipeline;
+  private compositeBind?: GPUBindGroup;
+  private accumTexture?: GPUTexture;
+  private revealTexture?: GPUTexture;
+  private targetWidth = 0;
+  private targetHeight = 0;
+
+  /** 0 hides the complex entirely, 1 shows it fully. Driven by camera distance. */
+  complexOpacity = 0;
+
+  /** Vertical exaggeration for complex geometry; see xray.wgsl. */
+  verticalScale = 1;
 
   /** Background, linear RGB. Deliberately near-black so lines carry the image. */
   background: GPUColorDict = {r: 0.008, g: 0.012, b: 0.02, a: 1};
@@ -184,19 +231,209 @@ export class Renderer {
     );
   }
 
+  setComplex(geometry: ComplexGeometry): void {
+    const module = this.device.createShaderModule({code: xrayWgsl});
+
+    this.xrayPipeline = this.device.createRenderPipeline({
+      layout: 'auto',
+      vertex: {
+        module,
+        entryPoint: 'vs',
+        buffers: [
+          {
+            arrayStride: 12,
+            attributes: [{shaderLocation: 0, offset: 0, format: 'float32x3'}],
+          },
+          {
+            arrayStride: 12,
+            attributes: [{shaderLocation: 1, offset: 0, format: 'float32x3'}],
+          },
+        ],
+      },
+      fragment: {
+        module,
+        entryPoint: 'fs',
+        targets: [
+          {
+            // accum: additive, so every fragment contributes regardless of order.
+            format: 'rgba16float',
+            blend: {
+              color: {srcFactor: 'one', dstFactor: 'one'},
+              alpha: {srcFactor: 'one', dstFactor: 'one'},
+            },
+          },
+          {
+            // revealage: multiplicative product of (1 - alpha).
+            format: 'r16float',
+            blend: {
+              color: {srcFactor: 'zero', dstFactor: 'one-minus-src'},
+              alpha: {srcFactor: 'zero', dstFactor: 'one-minus-src'},
+            },
+          },
+        ],
+      },
+      // No culling: an x-ray wants both faces of every shell.
+      primitive: {topology: 'triangle-list', cullMode: 'none'},
+    });
+
+    this.complexParts = geometry.parts;
+    this.xrayPosition = this.vertexBuffer(geometry.positions);
+    this.xrayNormal = this.vertexBuffer(geometry.normals);
+    this.xrayIndex = this.device.createBuffer({
+      size: geometry.indices.byteLength,
+      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+    });
+    this.device.queue.writeBuffer(this.xrayIndex, 0, geometry.indices);
+
+    const count = Math.max(geometry.parts.length, 1);
+    this.xrayPartData = new Float32Array((PART_BYTES / 4) * count);
+    this.updateComplexStyles(geometry.partColors, geometry.partParams);
+
+    this.xrayParts = this.device.createBuffer({
+      size: this.xrayPartData.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    this.device.queue.writeBuffer(this.xrayParts, 0, this.xrayPartData);
+
+    this.xrayBind = this.device.createBindGroup({
+      layout: this.xrayPipeline.getBindGroupLayout(0),
+      entries: [
+        {binding: 0, resource: {buffer: this.cameraBuffer}},
+        {binding: 1, resource: {buffer: this.xrayParts}},
+      ],
+    });
+
+    const compositeModule = this.device.createShaderModule({
+      code: compositeWgsl,
+    });
+    this.compositePipeline = this.device.createRenderPipeline({
+      layout: 'auto',
+      vertex: {module: compositeModule, entryPoint: 'vs'},
+      fragment: {
+        module: compositeModule,
+        entryPoint: 'fs',
+        targets: [
+          {
+            format: this.format,
+            blend: {
+              color: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'},
+              alpha: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'},
+            },
+          },
+        ],
+      },
+      primitive: {topology: 'triangle-list'},
+    });
+  }
+
+  /** Rewrite per-part colour and emphasis without rebuilding any geometry. */
+  updateComplexStyles(colors: Float32Array, params: Float32Array): void {
+    const data = this.xrayPartData;
+    if (!data) return;
+    const count = this.complexParts.length;
+    for (let i = 0; i < count; i++) {
+      data[i * 8] = colors[i * 4] ?? 1;
+      data[i * 8 + 1] = colors[i * 4 + 1] ?? 1;
+      data[i * 8 + 2] = colors[i * 4 + 2] ?? 1;
+      data[i * 8 + 3] = 1;
+      data[i * 8 + 4] = params[i * 4] ?? 0.2;
+      data[i * 8 + 5] = params[i * 4 + 1] ?? 2;
+      data[i * 8 + 6] = params[i * 4 + 2] ?? 0.8;
+      data[i * 8 + 7] = params[i * 4 + 3] ?? 1;
+    }
+    if (this.xrayParts) this.device.queue.writeBuffer(this.xrayParts, 0, data);
+  }
+
+  private vertexBuffer(data: Float32Array): GPUBuffer {
+    const buffer = this.device.createBuffer({
+      size: Math.max(data.byteLength, 4),
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
+    this.device.queue.writeBuffer(buffer, 0, data);
+    return buffer;
+  }
+
+  private ensureTargets(width: number, height: number): void {
+    if (this.targetWidth === width && this.targetHeight === height) return;
+    this.accumTexture?.destroy();
+    this.revealTexture?.destroy();
+    this.accumTexture = this.device.createTexture({
+      size: {width, height},
+      format: 'rgba16float',
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.revealTexture = this.device.createTexture({
+      size: {width, height},
+      format: 'r16float',
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.targetWidth = width;
+    this.targetHeight = height;
+    this.compositeBind = undefined;
+  }
+
   render(
     viewProj: Float64Array,
     width: number,
     height: number,
     tierBlend: number,
+    eye?: Float64Array,
   ): void {
     for (let i = 0; i < 16; i++) this.cameraData[i] = viewProj[i]!;
     this.cameraData[16] = width;
     this.cameraData[17] = height;
     this.cameraData[18] = tierBlend;
+    this.cameraData[19] = this.verticalScale;
+    if (eye) {
+      this.cameraData[20] = eye[0]!;
+      this.cameraData[21] = eye[1]!;
+      this.cameraData[22] = eye[2]!;
+    }
     this.device.queue.writeBuffer(this.cameraBuffer, 0, this.cameraData);
 
+    const drawComplex =
+      this.complexOpacity > 0.001 &&
+      this.xrayPipeline !== undefined &&
+      this.complexParts.length > 0;
+
     const encoder = this.device.createCommandEncoder();
+
+    if (drawComplex) {
+      this.ensureTargets(width, height);
+      const oit = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: this.accumTexture!.createView(),
+            clearValue: {r: 0, g: 0, b: 0, a: 0},
+            loadOp: 'clear',
+            storeOp: 'store',
+          },
+          {
+            // Cleared to 1: "nothing here yet", multiplied down by each fragment.
+            view: this.revealTexture!.createView(),
+            clearValue: {r: 1, g: 1, b: 1, a: 1},
+            loadOp: 'clear',
+            storeOp: 'store',
+          },
+        ],
+      });
+      oit.setPipeline(this.xrayPipeline!);
+      oit.setBindGroup(0, this.xrayBind!);
+      oit.setVertexBuffer(0, this.xrayPosition!);
+      oit.setVertexBuffer(1, this.xrayNormal!);
+      oit.setIndexBuffer(this.xrayIndex!, 'uint32');
+      for (let i = 0; i < this.complexParts.length; i++) {
+        const part = this.complexParts[i]!;
+        if (part.indexCount === 0) continue;
+        // firstInstance carries the part index: WebGPU has no push constants, and
+        // this is cheaper than a bind group per part.
+        oit.drawIndexed(part.indexCount, 1, part.indexOffset, 0, i);
+      }
+      oit.end();
+    }
+
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
@@ -212,6 +449,23 @@ export class Renderer {
       pass.setPipeline(this.linePipeline);
       pass.setBindGroup(0, this.lineBind);
       pass.draw(6, this.segmentCount);
+    }
+
+    // Composite the x-ray over the map before trains, so a train at platform
+    // level still reads through the structure above it.
+    if (drawComplex && this.compositePipeline) {
+      if (!this.compositeBind) {
+        this.compositeBind = this.device.createBindGroup({
+          layout: this.compositePipeline.getBindGroupLayout(0),
+          entries: [
+            {binding: 0, resource: this.accumTexture!.createView()},
+            {binding: 1, resource: this.revealTexture!.createView()},
+          ],
+        });
+      }
+      pass.setPipeline(this.compositePipeline);
+      pass.setBindGroup(0, this.compositeBind);
+      pass.draw(3);
     }
 
     if (this.trainCount > 0) {

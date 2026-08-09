@@ -15,8 +15,9 @@ Companion docs:
 - [docs/data-sources.md](docs/data-sources.md) — where the data comes from, licenses, gotchas
 - [docs/architecture.md](docs/architecture.md) — module layout, formats, renderer, camera, streaming
 
-**Build order (agreed):** M0 ✅ → M1 network view ✅ → **M2 Shinjuku x-ray (next)** → M3
-platform-level trains → M4 streaming, then Shibuya → Tokyo → Ueno → Ikebukuro → M5 UI. See §5.
+**Build order (agreed):** M0 ✅ → M1 network view ✅ → M2 Shinjuku x-ray ✅ → **M3
+platform-level trains (next)** → M4 streaming, then Shibuya → Tokyo → Ueno → Ikebukuro → M5 UI.
+See §5.
 
 ---
 
@@ -307,10 +308,15 @@ Max instantaneous speed went from 1966 km/h to 100 km/h across all 14.3 M sample
 - Honest coverage indication: lines without timetable data are dimmed and labelled as such, not
   silently shown empty.
 
+**Extended after M2** to the whole Kanto network: 147 lines, every major operator. Since ODPT
+serves only Toei without a key, the other 141 run fabricated schedules, drawn lighter and
+declared in the legend. The generator is stored rather than its ~50,000 invented trains — see
+docs/architecture.md §6.3.5.
+
 **Done when:** you can watch Toei's trains circulate over a recognisable Tokyo and see the
 network go quiet overnight — and scrubbing the clock is instant. ✅
 
-### M2 — X-ray of the whole Shinjuku complex
+### M2 — X-ray of the whole Shinjuku complex — ✅ done (OSM only)
 
 - **Author `data/curated/complexes.json` for Shinjuku** — the sub-area list, and the mapping from
   the complex to every ODPT station ID it contains (§2.1). The spine of the project.
@@ -321,7 +327,35 @@ network go quiet overnight — and scrubbing the clock is instant. ✅
 - Zoom-tier cross-fade (§2.4) from the M1 network view down into the complex.
 
 **Done when:** you can orbit the complex and trace the continuous volume from Seibu-Shinjuku
-through Subnade, across the JR box, down to Oedo — and tell the two Oedo stations apart.
+through Subnade, across the JR box, down to Oedo — and tell the two Oedo stations apart. ✅
+
+**Delivered.** 28,314 triangles extruded from OSM, cross-fading in from the network view as the
+camera closes. The vertical model came out right and is now asserted by tests:
+
+| sub-area | platform depth |
+| --- | --- |
+| Seibu-Shinjuku | +9.4 m (elevated) |
+| JR | −0.6 m |
+| Odakyu | −6.1 … 0.0 m (two stacked decks) |
+| Marunouchi M-08 | −11.6 m |
+| Keio | −17.1 m |
+| **Oedo 新宿西口 E-01** | **−22.6 m** |
+| **Oedo 新宿 E-27** | **−39.1 m** |
+
+Both Oedo stations, one line, one complex, 16 m apart vertically.
+
+**Vertical exaggeration ×4 is on by default and labelled in the UI.** A complex 1.5 km wide and
+60 m deep is a 25:1 aspect; at true scale the layering the x-ray exists to show collapses into a
+plane. It is a deliberate distortion, so it says so on screen.
+
+**PLATEAU is deferred, and the audit is why.** PLAN §2.2 assumed the 地下街 model was the primary
+source for the connective tissue. In fact OSM's level −1 layer carries 1914 ways (1274 of them
+walls) and already covers the underground concourses densely, so the complex stands up without
+it. PLATEAU moves to an enrichment pass — retail malls and depth cross-checking — rather than a
+prerequisite. See docs/data-sources.md §3.
+
+**Also deferred:** the separate additive crease-line pass. The fresnel rim in the x-ray shader
+does enough edge work at this scale that a second pass was not yet earning its cost.
 
 This is a deliberately hard milestone. Getting one operator on screen proves almost nothing about
 a project whose whole difficulty is that ten of them interlock; better to meet that early

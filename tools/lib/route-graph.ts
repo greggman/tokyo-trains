@@ -154,6 +154,91 @@ function shortestPath(g: Graph, from: number, to: number): number[] | null {
   return path.reverse();
 }
 
+/**
+ * Order unordered stations along a line.
+ *
+ * ODPT supplies `stationOrder` for the operators we have keys for; N02 does not,
+ * so for every other line the order has to be recovered from geometry. Sorting by
+ * straight-line distance fails on anything curved (the Yamanote loop, the Keio
+ * line's dogleg), so this walks the track graph instead:
+ *
+ *   1. snap every station to the graph,
+ *   2. from an arbitrary station, find the graph-farthest station — one end,
+ *   3. re-run from that end and sort by graph distance.
+ *
+ * That is the standard double-sweep diameter trick. For a loop with no true ends
+ * it produces an arbitrary but self-consistent starting point, which is all the
+ * arc parameterisation needs.
+ */
+export function orderStationsAlongLine<T extends {x: number; z: number}>(
+  segments: Float32Array[],
+  stations: T[],
+): T[] {
+  if (stations.length < 3) return stations;
+  const g = buildGraph(segments);
+  if (g.xs.length === 0) return stations;
+
+  const snapped = stations.map(s => ({
+    station: s,
+    node: nearestNode(g, s.x, s.z).node,
+  }));
+
+  const sweep = (from: number): Float64Array => distancesFrom(g, from);
+
+  const first = snapped[0]!.node;
+  let d = sweep(first);
+  let end = snapped[0]!;
+  let best = -1;
+  for (const s of snapped) {
+    const dist = d[s.node]!;
+    if (Number.isFinite(dist) && dist > best) {
+      best = dist;
+      end = s;
+    }
+  }
+
+  d = sweep(end.node);
+  return [...snapped]
+    .sort((a, b) => {
+      const da = d[a.node]!;
+      const db = d[b.node]!;
+      // Unreachable stations sort last rather than poisoning the comparison.
+      if (!Number.isFinite(da)) return 1;
+      if (!Number.isFinite(db)) return -1;
+      return da - db;
+    })
+    .map(s => s.station);
+}
+
+/** Dijkstra distances from one node to all others. */
+function distancesFrom(g: Graph, from: number): Float64Array {
+  const n = g.xs.length;
+  const dist = new Float64Array(n).fill(Infinity);
+  dist[from] = 0;
+  const done = new Uint8Array(n);
+  const heap: Array<[number, number]> = [[0, from]];
+
+  while (heap.length > 0) {
+    // Small graphs; a linear extract-min keeps this readable and is not the
+    // bottleneck next to the per-line route building.
+    let bestIndex = 0;
+    for (let i = 1; i < heap.length; i++) {
+      if (heap[i]![0] < heap[bestIndex]![0]) bestIndex = i;
+    }
+    const [dd, u] = heap.splice(bestIndex, 1)[0]!;
+    if (done[u]) continue;
+    done[u] = 1;
+    for (const {to, w} of g.adjacency.get(u) ?? []) {
+      const nd = dd + w;
+      if (nd < dist[to]!) {
+        dist[to] = nd;
+        heap.push([nd, to]);
+      }
+    }
+  }
+  return dist;
+}
+
 export function buildRoute(
   segments: Float32Array[],
   stations: Array<{id: string; x: number; z: number}>,
