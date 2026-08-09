@@ -29,6 +29,8 @@ struct Style {
 @group(0) @binding(4) var<storage, read> styles : array<Style>;
 /** 1 while a style is highlighted from the legend, 0 otherwise. */
 @group(0) @binding(5) var<storage, read> highlight : array<f32>;
+/** Track height per point; zero for water and for surface lines. */
+@group(0) @binding(6) var<storage, read> pointY : array<f32>;
 
 struct VertexOut {
   @builtin(position) position : vec4<f32>,
@@ -47,9 +49,14 @@ fn vs(
   let styleIndex = segmentStyle[instanceIndex];
   let style = styles[styleIndex];
 
-  // y = 0: the network tier is flat. Station interiors will supply real heights.
-  let clipA = camera.viewProj * vec4<f32>(a.x, 0.0, a.y, 1.0);
-  let clipB = camera.viewProj * vec4<f32>(b.x, 0.0, b.y, 1.0);
+  // Lines follow the track's real height, exaggerated exactly as the station
+  // geometry and the trains are. A subway line that stayed at ground level while
+  // its trains ran 38 m below would read as two unrelated things.
+  let ya = pointY[base] * camera.verticalScale;
+  let yb = pointY[base + 1u] * camera.verticalScale;
+
+  let clipA = camera.viewProj * vec4<f32>(a.x, ya, a.y, 1.0);
+  let clipB = camera.viewProj * vec4<f32>(b.x, yb, b.y, 1.0);
 
   // Guard against division by a w that has gone to zero behind the eye.
   let wA = max(clipA.w, 1e-6);
@@ -76,9 +83,10 @@ fn vs(
   );
   let c = corner[vertexIndex];
 
-  // Network lines thin down as a complex takes over the frame: at platform scale
-  // a 2.6 px schematic line would sit on top of the structure it represents.
-  var width = max(style.params.x * mix(1.0, 0.4, camera.tierBlend), 0.7);
+  // Lines stay visible inside a complex — they are what says which line a train
+  // belongs to, and they now run at the same height as the track. Only a modest
+  // thinning, so a schematic stroke does not sit fatter than the carriages on it.
+  var width = max(style.params.x * mix(1.0, 0.6, camera.tierBlend), 0.9);
 
   // Hovering a company or a line in the legend pulses its track. Widening as
   // well as brightening matters: a single thin line among 147 is easy to miss
@@ -93,7 +101,7 @@ fn vs(
 
   var out : VertexOut;
   out.position = vec4<f32>(ndc * w, mix(clipA.z / wA, clipB.z / wB, c.x) * w, w);
-  let baseAlpha = style.color.a * mix(1.0, 0.22, camera.tierBlend);
+  let baseAlpha = style.color.a * mix(1.0, 0.9, camera.tierBlend);
   let rgb = mix(style.color.rgb, vec3<f32>(1.0), pulse * 0.55);
   out.color = vec4<f32>(rgb, mix(baseAlpha, 1.0, pulse));
   return out;

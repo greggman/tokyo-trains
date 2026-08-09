@@ -166,6 +166,7 @@ function buildLineGeometry(
   },
   routes: {
     points: Float32Array;
+    y: Float32Array;
     starts: Uint32Array;
     manifest: TimetableManifest;
   },
@@ -211,6 +212,10 @@ function buildLineGeometry(
   points.set(routes.points, basemap.points.length);
   const routePointOffset = basemap.points.length / 2;
 
+  // Water and coastline stay at zero; rail takes the height its trains run at.
+  const pointY: F32 = new Float32Array(totalPoints);
+  pointY.set(routes.y, routePointOffset);
+
   const segments: number[] = [];
   const segmentStyle: number[] = [];
 
@@ -245,6 +250,7 @@ function buildLineGeometry(
   return {
     geometry: {
       points,
+      pointY,
       segments: toU32(segments),
       segmentStyle: toU32(segmentStyle),
       styleColors: toF32(styleColors),
@@ -323,6 +329,7 @@ async function main(): Promise<void> {
     },
     {
       points: timetableFile.f32('routePoints'),
+      y: timetableFile.f32('routeY'),
       starts: timetableFile.u32('routeStarts'),
       manifest: timetableFile.manifest,
     },
@@ -475,7 +482,11 @@ async function main(): Promise<void> {
   // Debug handle for the screenshot harness in test/visual. Attached rather than
   // exported because the harness drives a real page, and reproducing a reported
   // visual bug means putting the camera exactly where the reporter had it.
-  (window as unknown as {tsubway?: unknown}).tsubway = {camera, renderer, clock};
+  (window as unknown as {tsubway?: unknown}).tsubway = {
+    camera,
+    renderer,
+    clock,
+  };
 
   boot.style.display = 'none';
 

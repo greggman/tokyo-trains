@@ -84,8 +84,40 @@
         right: 12px;
         top: 12px;
         width: 244px;
-        max-height: calc(100% - 90px);
+        padding: 8px 12px;
+      }
+      .legend-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        list-style: none;
+        user-select: none;
+        font-weight: 600;
+      }
+      .legend-head::-webkit-details-marker {
+        display: none;
+      }
+      .legend-head::before {
+        content: '▸';
+        font-size: 9px;
+        opacity: 0.7;
+      }
+      .legend[open] .legend-head::before {
+        content: '▾';
+      }
+      .legend-count {
+        margin-left: auto;
+        color: var(--dim);
+        font-variant-numeric: tabular-nums;
+        font-weight: 400;
+      }
+      /* Scroll the list, not the panel, so the header stays reachable. */
+      .legend .entries {
+        max-height: calc(100vh - 150px);
         overflow-y: auto;
+        margin-top: 6px;
       }
       .row {
         display: flex;
@@ -270,9 +302,11 @@
           right: 8px;
           left: 8px;
           top: auto;
-          bottom: 8px;
+          bottom: 44px;
           width: auto;
-          max-height: 34%;
+        }
+        .legend .entries {
+          max-height: 40vh;
         }
         .attribution {
           display: none;

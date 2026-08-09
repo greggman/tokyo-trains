@@ -217,7 +217,9 @@ radius.
 **Network-tier specifics**
 
 - **Lines** reuse `lines.ts` — the same instanced screen-space-thickness quad expansion written
-  for x-ray crease edges. Widths are in pixels, so lines stay legible at any zoom. Colour comes
+  for x-ray crease edges. They stay visible inside a complex rather than fading out: a line is
+  what says which service a train belongs to. They also carry the same `routeY` their trains run
+  at, so a subway line dives with its trains instead of hanging at ground level 38 m above them. Widths are in pixels, so lines stay legible at any zoom. Colour comes
   from `odpt:color` where we have the operator, else an operator default. Line geometry is N02,
   simplified per zoom level.
 - **Trains** are one instanced draw of camera-facing quads; instance data is `(position, colour,
@@ -570,8 +572,19 @@ it cannot drift out of step with `computeViewProj` because both derive from the 
 reads `desired` rather than `current`, so a burst of wheel ticks composes into one motion instead
 of each tick fighting wherever the spring happens to be.
 
-**Touch:** 1 finger = pan, 2 fingers = pinch dolly + drag pan + twist yaw, tracking the gesture
-centroid.
+**Touch** gets the same four degrees of freedom without a keyboard: one finger pans (anchored to
+the grabbed point), two-finger pinch zooms (anchored between the fingers, exactly as the wheel
+anchors at the cursor), two-finger twist rotates, and two-finger vertical drag tilts.
+
+Panning stays on one finger so it cannot fight the two-finger gestures — an earlier version panned
+from the two-finger centroid as well, which made every pinch drift. Tilt was missing entirely:
+there was no way to change pitch on a phone, and an x-ray of a station complex is unreadable from
+directly overhead.
+
+These are event sequences against a live canvas, so they are verified by
+`test/visual/gestures.js`, which dispatches real PointerEvents and asserts the axes stay
+orthogonal — a 90° twist must produce π/2 of yaw and *zero* pitch, a vertical drag must produce
+pitch and zero yaw and zero zoom.
 
 **Constraints:** pitch clamped to avoid gimbal flip; distance clamped per loaded bounds; target
 clamped to the region AABB expanded by a margin.

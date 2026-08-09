@@ -75,7 +75,12 @@ export class AppUi {
         <button class="focus-complex">Shinjuku complex</button>
         <button class="focus-network">Whole network</button>
       </div>
-      <div class="panel legend"><div class="entries"></div></div>
+      <details class="panel legend">
+        <summary class="legend-head">
+          <span>Lines</span><span class="legend-count"></span>
+        </summary>
+        <div class="entries"></div>
+      </details>
       <div class="attribution"></div>
     `;
 
@@ -127,6 +132,11 @@ export class AppUi {
       this.state.live = false;
       this.sync();
     });
+
+    // Open on a wide screen, closed on a phone: 147 lines is a third of a
+    // small viewport, and the map is the point.
+    const legend = root.querySelector<HTMLDetailsElement>('.legend');
+    if (legend) legend.open = window.innerWidth >= 900;
 
     const rates = root.querySelector('.rates')!;
     for (const rate of RATES) {
@@ -286,6 +296,9 @@ export class AppUi {
     note.className = 'note';
     note.textContent = this.syntheticNote;
     host.appendChild(note);
+
+    const count = document.querySelector('.legend-count');
+    if (count) count.textContent = String(entries.length);
 
     const attr = document.querySelector('.attribution');
     if (attr) attr.textContent = attribution.join(' · ');

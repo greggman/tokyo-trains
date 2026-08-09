@@ -7,11 +7,28 @@
  *
  * Drag pans and shift-drag orbits, matching how map applications behave — this
  * view is a map most of the time, and orbiting is the rarer intent.
+ *
+ * Touch gets the same four degrees of freedom without a keyboard:
+ *
+ *   one finger      pan, anchored to the point grabbed
+ *   two-finger pinch  zoom, anchored between the fingers
+ *   two-finger twist  rotate
+ *   two-finger drag   tilt
+ *
+ * Tilt is the one a phone otherwise has no way to reach, and an x-ray of a
+ * station complex is unreadable from directly overhead.
  */
 import type {OrbitCamera} from './camera.ts';
 
 const ORBIT_SPEED = 0.006;
 const WHEEL_SPEED = 0.0016;
+
+/**
+ * Radians of tilt per pixel of two-finger vertical drag. Slower than mouse
+ * orbiting: a thumb travels much further than a mouse for the same intent, and
+ * the pitch range is only about 1.5 radians end to end.
+ */
+const TILT_SPEED = 0.004;
 
 interface Pointer {
   x: number;
@@ -156,17 +173,29 @@ export class Controls {
     const d = this.camera.desired;
 
     if (this.pointers.size >= 2) {
+      // Two fingers carry the three gestures a mouse gets from wheel and
+      // modifier: pinch zooms, twist rotates, and dragging up or down tilts.
+      // Panning stays on one finger so it can never fight them.
       this.gesture = 'multi';
       const {spread, angle} = this.spreadAndAngle();
+
+      // Anchor the pinch between the fingers, exactly as the wheel anchors at
+      // the cursor — captured before the pose changes.
+      const anchor = this.groundAt(centroid.x, centroid.y);
+      const before = d.distance;
 
       if (this.lastSpread > 0 && spread > 0) {
         d.distance *= this.lastSpread / spread;
       }
       d.yaw += angle - this.lastAngle;
-      // Pinch and twist move the camera, so the grabbed point has to be
-      // re-anchored against the new pose before the pan correction.
+      d.pitch += dy * TILT_SPEED;
       this.camera.clamp(d);
-      if (!this.dragTo(centroid.x, centroid.y)) this.pan(dx, dy);
+
+      if (anchor) {
+        const ratio = d.distance / before;
+        d.targetX = anchor[0] + (d.targetX - anchor[0]) * ratio;
+        d.targetZ = anchor[2] + (d.targetZ - anchor[2]) * ratio;
+      }
 
       this.lastSpread = spread;
       this.lastAngle = angle;

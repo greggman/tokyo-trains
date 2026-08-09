@@ -62,6 +62,8 @@ export interface ComplexGeometry {
 export interface LineGeometry {
   /** Interleaved ENU x,z. */
   points: F32;
+  /** Track height per point, parallel to `points`. */
+  pointY: F32;
   /** Index of the first point of each segment. */
   segments: U32;
   /** Style index per segment. */
@@ -221,6 +223,7 @@ export class Renderer {
         {binding: 3, resource: {buffer: this.storage(geometry.segmentStyle)}},
         {binding: 4, resource: {buffer: this.storage(styleData)}},
         {binding: 5, resource: {buffer: this.highlightBuffer}},
+        {binding: 6, resource: {buffer: this.storage(geometry.pointY)}},
       ],
     });
   }

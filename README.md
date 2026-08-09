@@ -27,8 +27,14 @@ npm run dev        # http://localhost:8080
 
 Needs a WebGPU-capable browser; there is no WebGL2 fallback yet.
 
-Drag to pan, shift-drag (or right-drag) to orbit, wheel to zoom toward the pointer. On touch:
-one finger pans, two pinch, pan and twist. The clock panel scrubs through the service day and picks a date — holidays select
+**Mouse:** drag to pan, shift-drag (or right-drag) to orbit, wheel to zoom toward the pointer.
+
+**Touch:** one finger pans; two fingers pinch to zoom, twist to rotate, and drag up or down to
+tilt. Tilt is the one a phone has no other way to reach, and a station x-ray is unreadable from
+directly overhead.
+
+The line legend collapses to a single bar — closed by default on a phone, where 147 lines would
+otherwise cover half the screen. The clock panel scrubs through the service day and picks a date — holidays select
 the holiday timetable, so a Tuesday that happens to be 山の日 runs a Sunday service.
 
 Station areas are drawn as rings sized by how many lines meet there, so interchanges stand out
