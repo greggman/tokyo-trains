@@ -13,5 +13,7 @@ const {hosts, port} = await ctx.serve({
   fallback: 'index.html',
 });
 
-console.log(`tokyo-trains dev server on http://${hosts[0] ?? 'localhost'}:${port}`);
+console.log(
+  `tokyo-trains dev server on http://${hosts[0] ?? 'localhost'}:${port}`,
+);
 console.log('Rebuilds on save; reload the page to pick up changes.');
