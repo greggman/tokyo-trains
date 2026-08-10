@@ -3,6 +3,8 @@
 X-ray 3D viewer for Tokyo rail station complexes, with trains driven by published
 timetables and a user-controlled clock. No rendering libraries — WebGPU and WebGL2 directly.
 
+[Live](https://greggman.github.io/tokyo-trains)
+
 - **[PLAN.md](PLAN.md)** — what we're building, key decisions, milestones
 - **[docs/data-sources.md](docs/data-sources.md)** — data sources, licenses, gotchas
 - **[docs/architecture.md](docs/architecture.md)** — modules, formats, renderer, camera, streaming
