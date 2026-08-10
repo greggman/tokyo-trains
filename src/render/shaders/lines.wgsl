@@ -27,8 +27,11 @@ struct Style {
 @group(0) @binding(2) var<storage, read> segments : array<u32>;
 @group(0) @binding(3) var<storage, read> segmentStyle : array<u32>;
 @group(0) @binding(4) var<storage, read> styles : array<Style>;
-/** 1 while a style is highlighted from the legend, 0 otherwise. */
-@group(0) @binding(5) var<storage, read> highlight : array<f32>;
+/**
+ * Two floats per style: [0] is 1 while it is highlighted from the legend, [1] is
+ * 1 while it is shown at all.
+ */
+@group(0) @binding(5) var<storage, read> styleFlags : array<f32>;
 /** Track height per point; zero for water and for surface lines. */
 @group(0) @binding(6) var<storage, read> pointY : array<f32>;
 
@@ -91,7 +94,7 @@ fn vs(
   // Hovering a company or a line in the legend pulses its track. Widening as
   // well as brightening matters: a single thin line among 147 is easy to miss
   // if only its colour changes.
-  let pulse = highlight[styleIndex] * (0.5 + 0.5 * sin(camera.time * 7.0));
+  let pulse = styleFlags[styleIndex * 2u] * (0.5 + 0.5 * sin(camera.time * 7.0));
   width = width * (1.0 + pulse * 2.2);
   let halfWidth = width * 0.5;
   let screen = mix(screenA, screenB, c.x) + normal * halfWidth * c.y;
@@ -100,6 +103,15 @@ fn vs(
   let ndc = screen / (camera.viewport * 0.5);
 
   var out : VertexOut;
+  // A filtered-out line collapses to a degenerate quad rather than being culled
+  // on the CPU: the segment buffer is static and shared, and rebuilding it on
+  // every checkbox would cost far more than the vertices skipped here.
+  let shown = styleFlags[styleIndex * 2u + 1u];
+  if (shown < 0.5) {
+    out.position = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    out.color = vec4<f32>(0.0);
+    return out;
+  }
   out.position = vec4<f32>(ndc * w, mix(clipA.z / wA, clipB.z / wB, c.x) * w, w);
   let baseAlpha = style.color.a * mix(1.0, 0.9, camera.tierBlend);
   let rgb = mix(style.color.rgb, vec3<f32>(1.0), pulse * 0.55);

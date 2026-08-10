@@ -74,6 +74,8 @@ export class GlRenderer implements Renderer {
   private lineData?: Float32Array;
   private lineStyleOfInstance?: Uint32Array;
   private highlighted = new Set<number>();
+  /** Styles to draw, or null for all of them. */
+  private visible: Set<number> | null = null;
 
   private xray?: Program;
   private xrayCount = 0;
@@ -171,7 +173,8 @@ export class GlRenderer implements Renderer {
       data[at + 8] = geometry.styleColors[style * 4 + 2]!;
       data[at + 9] = geometry.styleColors[style * 4 + 3]!;
       data[at + 10] = geometry.styleWidths[style]!;
-      data[at + 11] = 0;
+      data[at + 11] = 0; // legend-hover pulse
+      data[at + 12] = 1; // shown until a filter says otherwise
       styleOf[i] = style;
     }
 
@@ -231,12 +234,6 @@ export class GlRenderer implements Renderer {
 
   setHighlightedStyles(styles: Iterable<number>): void {
     const next = new Set(styles);
-    const data = this.lineData;
-    const styleOf = this.lineStyleOfInstance;
-    if (!data || !styleOf || !this.lines) {
-      this.highlighted = next;
-      return;
-    }
     // Nothing to do if the hover has not actually changed — this is driven by
     // pointer movement over the legend and fires far more often than it changes.
     if (
@@ -246,9 +243,31 @@ export class GlRenderer implements Renderer {
       return;
     }
     this.highlighted = next;
+    this.rewriteStyleFlags();
+  }
 
+  setVisibleStyles(styles: Set<number> | null): void {
+    this.visible = styles;
+    this.rewriteStyleFlags();
+  }
+
+  /**
+   * Push the pulse and shown flags back into the instance buffer.
+   *
+   * WebGPU keeps these in a tiny per-style storage buffer it can rewrite on its
+   * own; without storage buffers the flags live per instance, so changing one
+   * style means walking every segment. At ~200k segments that is a few
+   * milliseconds, and it only happens on a legend hover or a checkbox.
+   */
+  private rewriteStyleFlags(): void {
+    const data = this.lineData;
+    const styleOf = this.lineStyleOfInstance;
+    if (!data || !styleOf || !this.lines) return;
     for (let i = 0; i < this.lineCount; i++) {
-      data[i * LINE_STRIDE + 11] = next.has(styleOf[i]!) ? 1 : 0;
+      const style = styleOf[i]!;
+      data[i * LINE_STRIDE + 11] = this.highlighted.has(style) ? 1 : 0;
+      data[i * LINE_STRIDE + 12] =
+        this.visible === null || this.visible.has(style) ? 1 : 0;
     }
     const {gl} = this;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.lines.buffer);

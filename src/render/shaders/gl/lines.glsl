@@ -19,8 +19,9 @@ in vec4 aEnds;
 in vec2 aHeights;
 // rgb + alpha.
 in vec4 aColor;
-// x = width in pixels, y = 1 while this style is highlighted from the legend.
-in vec2 aStyle;
+// x = width in pixels, y = 1 while this style is highlighted from the legend,
+// z = 1 while this style is shown at all.
+in vec3 aStyle;
 
 out vec4 vColor;
 
@@ -61,6 +62,15 @@ void main() {
   vec2 screen = mix(screenA, screenB, c.x) + normal * width * 0.5 * c.y;
   float w = mix(wA, wB, c.x);
   vec2 ndc = screen / (uViewport * 0.5);
+
+  // A filtered-out line collapses to a degenerate quad rather than being culled
+  // on the CPU: rebuilding the instance buffer on every checkbox would cost far
+  // more than the vertices skipped here.
+  if (aStyle.z < 0.5) {
+    gl_Position = vec4(0.0);
+    vColor = vec4(0.0);
+    return;
+  }
 
   gl_Position = vec4(
     ndc * w,

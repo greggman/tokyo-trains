@@ -86,8 +86,13 @@ export class Renderer implements RendererApi {
   private linePipeline!: GPURenderPipeline;
   private lineBind!: GPUBindGroup;
   private segmentCount = 0;
-  private highlightBuffer?: GPUBuffer;
-  private highlightData: F32 = new Float32Array(0);
+  /**
+   * Two floats per style: legend-hover pulse, and whether the style is shown at
+   * all. Kept in one buffer because they change on the same events and are read
+   * by the same shader; a second binding would buy nothing.
+   */
+  private styleFlagBuffer?: GPUBuffer;
+  private styleFlagData: F32 = new Float32Array(0);
 
   /** Seconds since load, for time-varying effects like the legend pulse. */
   time = 0;
@@ -209,12 +214,14 @@ export class Renderer implements RendererApi {
     }
 
     this.segmentCount = geometry.segments.length;
-    this.highlightData = new Float32Array(styleCount);
-    this.highlightBuffer = this.device.createBuffer({
-      size: Math.max(this.highlightData.byteLength, 4),
+    this.styleFlagData = new Float32Array(styleCount * 2);
+    // Everything visible until told otherwise.
+    for (let i = 0; i < styleCount; i++) this.styleFlagData[i * 2 + 1] = 1;
+    this.styleFlagBuffer = this.device.createBuffer({
+      size: Math.max(this.styleFlagData.byteLength, 4),
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-    this.device.queue.writeBuffer(this.highlightBuffer, 0, this.highlightData);
+    this.device.queue.writeBuffer(this.styleFlagBuffer, 0, this.styleFlagData);
 
     this.lineBind = this.device.createBindGroup({
       layout: this.linePipeline.getBindGroupLayout(0),
@@ -224,7 +231,7 @@ export class Renderer implements RendererApi {
         {binding: 2, resource: {buffer: this.storage(geometry.segments)}},
         {binding: 3, resource: {buffer: this.storage(geometry.segmentStyle)}},
         {binding: 4, resource: {buffer: this.storage(styleData)}},
-        {binding: 5, resource: {buffer: this.highlightBuffer}},
+        {binding: 5, resource: {buffer: this.styleFlagBuffer}},
         {binding: 6, resource: {buffer: this.storage(geometry.pointY)}},
       ],
     });
@@ -232,12 +239,23 @@ export class Renderer implements RendererApi {
 
   /** Highlight a set of line styles; pass an empty set to clear. */
   setHighlightedStyles(styles: Iterable<number>): void {
-    if (!this.highlightBuffer) return;
-    this.highlightData.fill(0);
+    if (!this.styleFlagBuffer) return;
+    const count = this.styleFlagData.length / 2;
+    for (let i = 0; i < count; i++) this.styleFlagData[i * 2] = 0;
     for (const i of styles) {
-      if (i >= 0 && i < this.highlightData.length) this.highlightData[i] = 1;
+      if (i >= 0 && i < count) this.styleFlagData[i * 2] = 1;
     }
-    this.device.queue.writeBuffer(this.highlightBuffer, 0, this.highlightData);
+    this.device.queue.writeBuffer(this.styleFlagBuffer, 0, this.styleFlagData);
+  }
+
+  /** Show only these styles; pass null to show every style. */
+  setVisibleStyles(styles: Set<number> | null): void {
+    if (!this.styleFlagBuffer) return;
+    const count = this.styleFlagData.length / 2;
+    for (let i = 0; i < count; i++) {
+      this.styleFlagData[i * 2 + 1] = styles === null || styles.has(i) ? 1 : 0;
+    }
+    this.device.queue.writeBuffer(this.styleFlagBuffer, 0, this.styleFlagData);
   }
 
   private max1(n: number): number {

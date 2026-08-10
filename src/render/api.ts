@@ -70,6 +70,8 @@ export interface Renderer {
   setStationAreas(data: F32): void;
   /** Style indices to pulse, from a legend hover. */
   setHighlightedStyles(styles: Iterable<number>): void;
+  /** Show only these style indices; null shows every style. */
+  setVisibleStyles(styles: Set<number> | null): void;
 
   initTrains(capacity: number): void;
   /** Two vec4 per train: xyz + packed rgb, then dwelling flag. */
