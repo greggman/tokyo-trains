@@ -100,9 +100,29 @@ export class StationLabels {
 
   private readonly candidates: Candidate[] = [];
   private readonly placed: Candidate[] = [];
+  /** Screen rectangles the UI already owns; nothing is labelled underneath one. */
+  private obstacles: DOMRect[] = [];
 
   constructor(host: HTMLElement) {
     this.host = host;
+  }
+
+  /**
+   * Re-measure the panels labels must keep clear of.
+   *
+   * The panels are drawn above the label layer, so a name that lands under one
+   * is not merely hidden — it is *half* hidden, clipped mid-word at the panel's
+   * edge, which reads as a rendering fault. Better to drop it and let the next
+   * candidate have the space.
+   *
+   * Measured on demand rather than per frame: `getBoundingClientRect` forces a
+   * synchronous layout, and these only move when the window resizes or a
+   * disclosure opens.
+   */
+  refreshObstacles(): void {
+    this.obstacles = [...document.querySelectorAll('.panel')].map(el =>
+      el.getBoundingClientRect(),
+    );
   }
 
   setAreas(areas: StationArea[]): void {
@@ -140,7 +160,9 @@ export class StationLabels {
   update(
     viewProj: Float64Array,
     eye: Float64Array,
+    /** Viewport width in **CSS** pixels — these are positioned by CSS transform. */
     width: number,
+    /** Viewport height in CSS pixels. */
     height: number,
     verticalScale: number,
   ): void {
@@ -199,10 +221,14 @@ export class StationLabels {
       const ndcY = clipY / clipW;
       if (ndcX < -1.05 || ndcX > 1.05 || ndcY < -1.05 || ndcY > 1.05) continue;
 
+      const screenX = (ndcX * 0.5 + 0.5) * width;
+      const screenY = (0.5 - ndcY * 0.5) * height;
+      if (this.underPanel(screenX, screenY)) continue;
+
       candidates.push({
         area,
-        screenX: (ndcX * 0.5 + 0.5) * width,
-        screenY: (0.5 - ndcY * 0.5) * height,
+        screenX,
+        screenY,
         depth: distance,
         priority: (area.major ? 1000 : 0) + area.lines,
       });
@@ -257,6 +283,26 @@ export class StationLabels {
       const el = this.pool[i]!;
       if (el.style.display !== 'none') el.style.display = 'none';
     }
+  }
+
+  /**
+   * Would a label anchored here overlap a panel?
+   *
+   * Tested against the label's own extent, not just its anchor point, so a name
+   * is dropped before its first character slides under an edge.
+   */
+  private underPanel(screenX: number, screenY: number): boolean {
+    for (const rect of this.obstacles) {
+      if (
+        screenX + LABEL_HALF_WIDTH > rect.left &&
+        screenX - LABEL_HALF_WIDTH < rect.right &&
+        screenY + LABEL_HALF_HEIGHT > rect.top &&
+        screenY - LABEL_HALF_HEIGHT * 3 < rect.bottom
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Labels currently on screen. Exercised by the visual harness. */

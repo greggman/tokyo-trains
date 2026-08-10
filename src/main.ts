@@ -464,6 +464,16 @@ async function main(): Promise<void> {
     document.querySelector<HTMLElement>('#labels')!,
   );
   labels.setAreas(stationAreas);
+  labels.refreshObstacles();
+  window.addEventListener('resize', () => labels.refreshObstacles());
+  // A disclosure opening or closing resizes the legend, and the legend is by far
+  // the largest thing labels have to keep clear of.
+  document.addEventListener(
+    'toggle',
+    () => labels.refreshObstacles(),
+    // `toggle` does not bubble; capture is the only way to see it from here.
+    true,
+  );
 
   // --- Clock -----------------------------------------------------------------
   const now = toServiceMoment(new Date());
@@ -660,6 +670,7 @@ async function main(): Promise<void> {
     renderer,
     clock,
     backend,
+    stationAreas,
   };
 
   boot.style.display = 'none';
@@ -807,7 +818,19 @@ async function main(): Promise<void> {
     );
     // After render, using the same matrix: a label projected from last frame's
     // camera visibly trails its dot whenever the view is moving.
-    labels.update(viewProj, camera.eye, width, height, renderer.verticalScale);
+    //
+    // In CSS pixels, not the device pixels the canvas is sized in. Labels are
+    // positioned with a CSS transform, so handing this the drawing-buffer size
+    // puts every one of them at dpr times its correct offset — on a 2× display
+    // that scatters them off towards the bottom-right of the screen, nowhere
+    // near the station they name.
+    labels.update(
+      viewProj,
+      camera.eye,
+      canvas.clientWidth,
+      canvas.clientHeight,
+      renderer.verticalScale,
+    );
 
     uiAccumulator += dt;
     if (uiAccumulator > 0.1) {
