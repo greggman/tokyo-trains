@@ -410,6 +410,85 @@ describe(
       );
     });
 
+    test('fabricated service matches the character of the line', async () => {
+      const n = await load();
+      const spacingOf = (r: {lengthM: number; stations: unknown[]}) =>
+        r.lengthM / Math.max(1, r.stations.length - 1);
+
+      // One headway for every line gave a rural branch the frequency of a
+      // subway: 水郡線, 8.3 km between stops over 132 km, carried 68 trains at
+      // once — more than the real Ōedo timetable puts on the map. Headway now
+      // follows station spacing, the only signal N02 carries about how a line is
+      // actually operated.
+      let checked = 0;
+      for (const railway of n.manifest.railways) {
+        const service = railway.service;
+        if (!service) continue;
+        checked++;
+        const spacingKm = spacingOf(railway) / 1000;
+
+        assert.ok(
+          service.offPeakHeadwaySec > service.peakHeadwaySec,
+          `${railway.label} is no thinner off-peak`,
+        );
+
+        if (spacingKm > 6) {
+          assert.ok(
+            service.peakHeadwaySec >= 1800,
+            `${railway.label} has ${spacingKm.toFixed(1)} km between stops but ` +
+              `runs every ${service.peakHeadwaySec} s`,
+          );
+        }
+        if (spacingKm < 1.5) {
+          assert.ok(
+            service.peakHeadwaySec <= 420,
+            `${railway.label} is a metro at ${spacingKm.toFixed(1)} km spacing ` +
+              `but runs only every ${service.peakHeadwaySec} s`,
+          );
+        }
+      }
+      assert.ok(checked > 100, `only ${checked} synthetic lines`);
+    });
+
+    test('no fabricated line outnumbers the real metro it runs beside', async () => {
+      const n = await load();
+      const pose: TrainPose = {
+        x: 0,
+        y: 0,
+        z: 0,
+        arc: 0,
+        dwelling: false,
+        railway: 0,
+        direction: 1,
+      };
+      const active: number[] = [];
+      // 09:00 on a weekday: peak service, when the imbalance was worst.
+      n.activeTrains(9 * 3600 - 3 * 3600, () => true, active);
+
+      const perRailway = new Map<number, number>();
+      for (const train of active) {
+        if (!n.poseAt(train, 9 * 3600 - 3 * 3600, pose)) continue;
+        perRailway.set(pose.railway, (perRailway.get(pose.railway) ?? 0) + 1);
+      }
+
+      // The Ōedo Line is published, 41 km of it, one of the busiest things on
+      // the map. Nothing fabricated should be running more trains than that.
+      const oedo = n.manifest.railways.findIndex(r => r.id.endsWith('.Oedo'));
+      assert.ok(oedo >= 0);
+      const ceiling = perRailway.get(oedo) ?? 0;
+      assert.ok(ceiling > 20, `only ${ceiling} Ōedo trains at 09:00`);
+
+      for (const [index, count] of perRailway) {
+        const railway = n.manifest.railways[index]!;
+        if (!railway.synthetic) continue;
+        assert.ok(
+          count <= ceiling,
+          `${railway.label} runs ${count} fabricated trains at 09:00, more ` +
+            `than the ${ceiling} the real Ōedo timetable puts on the map`,
+        );
+      }
+    });
+
     test('synthetic lines store generators, not invented trains', async () => {
       const n = await load();
       for (const r of n.manifest.railways) {

@@ -539,6 +539,19 @@ Lines we have geometry for but no timetable get a **generated** service instead 
 dead. Only Toei publishes timetables on the key-free endpoint, so 141 of the 147 Kanto lines
 would otherwise show track with nothing on it, which reads as "no service" rather than "no data".
 
+**Headway follows station spacing**, per line. A single figure for all of them gave a rural branch
+the frequency of a subway: 水郡線 — 8.3 km between stops over 132 km, roughly hourly in reality —
+carried 68 trains at once, more than the *real* Ōedo Line timetable puts on the map, and every long
+JR line out of Tokyo looked the same. Spacing is the only signal N02 carries about how a line is
+operated: stations 1 km apart mean a metro and metros run every few minutes; stations 8 km apart
+mean a country line. Speed scales with it too, which matters twice over, because a slower trip
+leaves more trains simultaneously in service. Anchored against published service — Ōedo 4 min at
+1.1 km, Jōban ~20 min at 3.9 km, Suigun capped at 40 min at 8.3 km.
+
+The known exception is the Shinkansen, which runs frequently despite 20 km+ spacing. Nothing in the
+geometry distinguishes it, and it ends up sparser than reality — the safer direction for invented
+service.
+
 The generator is stored, not its output. A synthetic railway carries only
 `{firstDepart, lastDepart, peakHeadway, offPeakHeadway, dwell, runSec[]}`, and trains are
 enumerated at runtime. Three reasons, in order of importance:

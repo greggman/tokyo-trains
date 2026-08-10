@@ -69,13 +69,55 @@ const DEPTH = {snapRadiusM: 90, rampM: 900};
 const SYNTHETIC = {
   firstDepartSec: 5 * 3600 - SERVICE_DAY_START_SEC + 86400 * 0,
   lastDepartSec: 24 * 3600 - SERVICE_DAY_START_SEC,
-  peakHeadwaySec: 240,
-  offPeakHeadwaySec: 540,
   dwellSec: 30,
-  /** Average including stops, m/s. ~50 km/h suits most Kanto commuter lines. */
-  cruiseSpeed: 14,
   minRunSec: 60,
 };
+
+/**
+ * Service character from mean station spacing.
+ *
+ * A single headway for every fabricated line gave a rural branch the frequency
+ * of a subway. 水郡線 runs roughly hourly over 132 km with 8.3 km between stops;
+ * at a flat four-minute headway it carried **68 trains at once**, more than the
+ * real Ōedo Line timetable puts on the map. That is what "too many dots" looks
+ * like, and it was the same for every long JR line out of Tokyo.
+ *
+ * Spacing is the only signal in N02 that tracks how a line is actually operated.
+ * Stations 1 km apart mean a metro, and metros run every few minutes; stations
+ * 8 km apart mean a country line, and country lines run hourly. Speed follows
+ * for the same reason — a train that stops every 8 km travels faster between
+ * stops — and it matters twice over, because a slower trip leaves more trains
+ * simultaneously in service.
+ *
+ * Anchors, against real published service:
+ *
+ *   spacing  headway (peak)  reality
+ *   1.1 km   4 min           Ōedo Line, ~4 min
+ *   2.1 km   9 min           Tobu Isesaki, ~6-10 min
+ *   3.9 km   21 min          Jōban north of Toride, ~20-30 min
+ *   8.3 km   40 min (capped) Suigun Line, ~60 min
+ *
+ * The known exception is the Shinkansen, which runs very frequently despite
+ * 20 km+ spacing. Nothing in the geometry distinguishes it, and inventing a
+ * name-based special case for two lines is not worth the precedent — they end
+ * up sparser than reality, which is the safer direction for fabricated service.
+ */
+function syntheticService(lengthM: number, hops: number) {
+  const spacingM = hops > 0 ? lengthM / hops : 1000;
+  const factor = (spacingM / 1100) ** 1.3;
+  const peak = Math.round(Math.min(2400, Math.max(240, 240 * factor)));
+  return {
+    peakHeadwaySec: peak,
+    // Off-peak thins out proportionally, as it does on a real timetable.
+    offPeakHeadwaySec: Math.round(Math.min(3600, peak * 2.25)),
+    /**
+     * Average including stops, m/s. Capped at 25 (90 km/h) — that is already
+     * brisk for an all-stations service, and the trapezoidal profile peaks
+     * meaningfully above the average to hit the scheduled time.
+     */
+    cruiseSpeed: Math.min(25, Math.max(11, 11 + (spacingM / 1000) * 3)),
+  };
+}
 
 interface OdptRailway {
   'owl:sameAs': string;
@@ -1019,23 +1061,29 @@ async function main(): Promise<void> {
         // and headway. See the SYNTHETIC block above for why.
         service:
           r.synthetic && r.hasService
-            ? {
-                firstDepartSec: SYNTHETIC.firstDepartSec,
-                lastDepartSec: SYNTHETIC.lastDepartSec,
-                peakHeadwaySec: SYNTHETIC.peakHeadwaySec,
-                offPeakHeadwaySec: SYNTHETIC.offPeakHeadwaySec,
-                dwellSec: SYNTHETIC.dwellSec,
-                runSec: r.stations
-                  .slice(1)
-                  .map((st, i) =>
-                    Math.max(
-                      SYNTHETIC.minRunSec,
-                      Math.round(
-                        (st.arc - r.stations[i]!.arc) / SYNTHETIC.cruiseSpeed,
+            ? (() => {
+                const character = syntheticService(
+                  r.lengthM,
+                  r.stations.length - 1,
+                );
+                return {
+                  firstDepartSec: SYNTHETIC.firstDepartSec,
+                  lastDepartSec: SYNTHETIC.lastDepartSec,
+                  peakHeadwaySec: character.peakHeadwaySec,
+                  offPeakHeadwaySec: character.offPeakHeadwaySec,
+                  dwellSec: SYNTHETIC.dwellSec,
+                  runSec: r.stations
+                    .slice(1)
+                    .map((st, i) =>
+                      Math.max(
+                        SYNTHETIC.minRunSec,
+                        Math.round(
+                          (st.arc - r.stations[i]!.arc) / character.cruiseSpeed,
+                        ),
                       ),
                     ),
-                  ),
-              }
+                };
+              })()
             : null,
       })),
       calendars: calendarIds,
