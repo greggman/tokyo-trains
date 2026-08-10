@@ -726,12 +726,31 @@ async function main(): Promise<void> {
   // This is also the seed of the complex model (PLAN.md §2.1): a cluster is a
   // first approximation of a complex, though real membership is walkable
   // connectivity and must still be authored by hand.
-  const CLUSTER_RADIUS_M = 320;
+  /**
+   * How far apart two platforms of the *same-named* station can be and still be
+   * one place.
+   *
+   * Only same-named stations merge. Merging on proximity alone conflated
+   * genuinely different stations that happen to be neighbours: 新宿西口 (Toei
+   * Oedo) and 西武新宿 (Seibu) are 130 m apart on different lines, as are 代々木
+   * (JR) and 南新宿 (Odakyu). They are not the same place and must not share a
+   * marker or a label.
+   *
+   * A name is the strongest signal available that two platforms are one station,
+   * and it is the operators' own answer to the question. Where they agree — 新宿
+   * across JR, Keio, Odakyu, Marunouchi, Shinjuku and Oedo — one dot is right;
+   * where they disagree, so are we.
+   *
+   * The radius is generous because same-named platforms can be a long way apart:
+   * Shinjuku's own platforms span several hundred metres end to end.
+   */
+  const CLUSTER_RADIUS_M = 700;
 
   interface AreaBuild {
     x: number;
     z: number;
-    names: Map<string, number>;
+    /** The one name every member shares; clusters never span names. */
+    name: string;
     railways: Set<number>;
     count: number;
   }
@@ -785,10 +804,13 @@ async function main(): Promise<void> {
       const cx = Math.floor(point.x / CLUSTER_RADIUS_M);
       const cz = Math.floor(point.z / CLUSTER_RADIUS_M);
       let best = CLUSTER_RADIUS_M * CLUSTER_RADIUS_M;
-      for (let dx = -1; dx <= 1 && !target; dx++) {
+      for (let dx = -1; dx <= 1; dx++) {
         for (let dz = -1; dz <= 1; dz++) {
           for (const index of grid.get(`${cx + dx},${cz + dz}`) ?? []) {
             const a = areas[index]!;
+            // Name first: a nearer platform of a different station is not a
+            // candidate at all, however close it is.
+            if (a.name !== st.title) continue;
             const d = (a.x - point.x) ** 2 + (a.z - point.z) ** 2;
             if (d < best) {
               best = d;
@@ -804,12 +826,11 @@ async function main(): Promise<void> {
         target.z += (point.z - target.z) / (target.count + 1);
         target.count++;
         target.railways.add(ri);
-        target.names.set(st.title, (target.names.get(st.title) ?? 0) + 1);
       } else {
         const area: AreaBuild = {
           x: point.x,
           z: point.z,
-          names: new Map([[st.title, 1]]),
+          name: st.title,
           railways: new Set([ri]),
           count: 1,
         };
@@ -882,96 +903,48 @@ async function main(): Promise<void> {
   /** 1 for a station named in major-stations.json; see that file for why. */
   const areaMajor = new Uint8Array(areas.length);
   const areaNames: string[] = [];
-  const areaNamesAlt: string[][] = [];
   const areaNamesEn: string[] = [];
-  const areaNamesAltEn: string[][] = [];
   let romanised = 0;
   for (let i = 0; i < areas.length; i++) {
     const a = areas[i]!;
     areaXZ[i * 2] = a.x;
     areaXZ[i * 2 + 1] = a.z;
     areaLines[i] = Math.min(255, a.railways.size);
-    // The most common member name; ties go to whichever came first.
-    let bestName = '';
-    let bestCount = -1;
-    for (const [name, count] of a.names) {
-      if (count > bestCount) {
-        bestCount = count;
-        bestName = name;
-      }
-    }
-    areaNames.push(bestName);
-    areaMajor[i] = major.has(bestName) ? 1 : 0;
+    areaNames.push(a.name);
+    areaMajor[i] = major.has(a.name) ? 1 : 0;
 
-    // Other names this cluster's members go by. A 320 m radius merges genuinely
-    // distinct adjacent stations — 西武新宿 and 新宿西口 are 130 m apart — and
-    // keeping only the modal name loses one of them outright, on a tie broken by
-    // nothing more than which railway happened to be processed first. That is
-    // how Seibu-Shinjuku, the terminus of a 47 km line, went unlabelled.
-    const alt = [...a.names]
-      .filter(([name]) => name !== bestName)
-      .sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))
-      .map(([name]) => name);
-    areaNamesAlt.push(alt);
-
-    // Romanise each of the cluster's names in its own right.
-    //
-    // Prefer an OSM station whose Japanese name matches, at any distance within
-    // the radius, over a nearer one that does not: these clusters sit between
-    // adjacent stations, and the nearest is often the wrong one. 新宿 and
+    // Romanise from OSM. Prefer a station whose Japanese name matches, at any
+    // distance within the radius, over a nearer one that does not: stations sit
+    // close together here and the nearest is often a different one. 新宿 and
     // 新線新宿 are 200 m apart and romanise differently.
     const cx = Math.floor(a.x / NAME_RADIUS_M);
     const cz = Math.floor(a.z / NAME_RADIUS_M);
-    const nearby: OsmStation[] = [];
+    let matched: string | null = null;
+    let nearest: string | null = null;
+    let bestMatch = Infinity;
+    let bestAny = NAME_RADIUS_M ** 2;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
         for (const st of nameGrid.get(`${cx + dx},${cz + dz}`) ?? []) {
-          if ((st.x - a.x) ** 2 + (st.z - a.z) ** 2 <= NAME_RADIUS_M ** 2) {
-            nearby.push(st);
+          const d = (st.x - a.x) ** 2 + (st.z - a.z) ** 2;
+          if (d > NAME_RADIUS_M ** 2) continue;
+          if (st.ja === a.name && d < bestMatch) {
+            bestMatch = d;
+            matched = st.en;
+          }
+          if (d < bestAny) {
+            bestAny = d;
+            nearest = st.en;
           }
         }
       }
     }
-    const distanceTo = (st: OsmStation) =>
-      (st.x - a.x) ** 2 + (st.z - a.z) ** 2;
-
-    const romanise = (name: string, allowNearest: boolean): string | null => {
-      let matched: string | null = null;
-      let best = Infinity;
-      for (const st of nearby) {
-        if (st.ja !== name) continue;
-        const d = distanceTo(st);
-        if (d < best) {
-          best = d;
-          matched = st.en;
-        }
-      }
-      if (matched || !allowNearest) return matched;
-      // Only the primary name falls back to the nearest station of any name: an
-      // alternate with no match is better dropped than mislabelled with its
-      // neighbour's reading.
-      let nearest: string | null = null;
-      let bestAny = Infinity;
-      for (const st of nearby) {
-        const d = distanceTo(st);
-        if (d < bestAny) {
-          bestAny = d;
-          nearest = st.en;
-        }
-      }
-      return nearest;
-    };
-
-    const en = romanise(bestName, true);
+    const en = matched ?? nearest;
     if (en) romanised++;
-    areaNamesEn.push(en ?? bestName);
-    areaNamesAltEn.push(alt.map(name => romanise(name, false) ?? name));
+    areaNamesEn.push(en ?? a.name);
   }
-  const disagreeing = areaNamesAlt.filter(a => a.length > 0);
   log(
-    `  ${disagreeing.length}/${areas.length} areas carry more than one name ` +
-      `(most is ${Math.max(0, ...areaNamesAlt.map(a => a.length)) + 1}); ` +
-      `${unorderedPlaced} stations on unordered lines placed from raw geometry`,
+    `  ${unorderedPlaced} stations on unordered lines placed from raw geometry`,
   );
   log(
     `  ${romanised}/${areas.length} station areas have an English name ` +
@@ -1071,9 +1044,7 @@ async function main(): Promise<void> {
       stopCount: stopStation.length,
       trainNumbers,
       areaNames,
-      areaNamesAlt,
       areaNamesEn,
-      areaNamesAltEn,
       attribution: [
         '公共交通オープンデータセンター (CC BY 4.0)',
         '国土数値情報 N02 鉄道データ (国土交通省)',

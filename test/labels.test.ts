@@ -92,64 +92,78 @@ suite('station labels', () => {
     );
   });
 
-  test('a split hub keeps one label, in either language', async () => {
+  test('a station area is one station, not a neighbourhood', async () => {
     const file = await load();
-    const {areaNames, areaNamesEn} = file.manifest;
-    // The specific case the dedupe exists for: the two halves of 東京 carry
-    // different English spellings, so deduping on display text would miss it.
-    const spellings = new Set(
-      areaNamesEn.filter((_, i) => areaNames[i] === '東京'),
-    );
-    assert.ok(
-      spellings.size > 1,
-      'expected the split 東京 clusters to disagree on romanisation; if this ' +
-        'now passes, the dedupe could safely key on display text',
-    );
-  });
+    const xz = file.f32('areaXZ');
+    const {areaNames} = file.manifest;
+    const starts = file.u32('areaRailwayStarts');
+    const railwayIds = file.u16('areaRailways');
 
-  test('a cluster keeps every name its members go by', async () => {
-    const file = await load();
-    const {areaNames, areaNamesAlt, areaNamesEn, areaNamesAltEn} =
-      file.manifest;
-    assert.equal(areaNamesAlt.length, areaNames.length);
-    assert.equal(areaNamesAltEn.length, areaNames.length);
-    for (let i = 0; i < areaNamesAlt.length; i++) {
-      assert.equal(
-        areaNamesAltEn[i]!.length,
-        areaNamesAlt[i]!.length,
-        `area ${areaNames[i]} has ${areaNamesAlt[i]!.length} alternate names ` +
-          `but ${areaNamesAltEn[i]!.length} romanisations`,
-      );
-      assert.ok(
-        !areaNamesAlt[i]!.includes(areaNames[i]!),
-        `area ${areaNames[i]} lists its own primary name as an alternate`,
-      );
+    // Areas merge platforms only when the operators agree on the station's name.
+    // Merging on proximity alone put 新宿西口 (Toei Oedo) and 西武新宿 (Seibu) on
+    // one marker 130 m apart, and 代々木 (JR) with 南新宿 (Odakyu) — different
+    // stations on different lines, sharing a dot and a label.
+    const byName = new Map<string, number[]>();
+    for (let i = 0; i < areaNames.length; i++) {
+      const list = byName.get(areaNames[i]!) ?? [];
+      list.push(i);
+      byName.set(areaNames[i]!, list);
     }
 
-    // The case that started this: 西武新宿, the terminus of a 47 km line, shares
-    // a cluster with 新宿西口 and lost the name on a tie broken by processing
-    // order. Keeping only the modal name loses a major station outright.
-    const seibu = areaNames.findIndex(
-      (name, i) => name === '西武新宿' || areaNamesAlt[i]!.includes('西武新宿'),
-    );
-    assert.ok(seibu >= 0, '西武新宿 is not named by any station area');
-    const en = [areaNamesEn[seibu], ...areaNamesAltEn[seibu]!];
-    assert.ok(
-      en.includes('Seibu-Shinjuku'),
-      `西武新宿 romanises to none of ${en.join(', ')}`,
-    );
+    // The other half of the same rule: same-named platforms within the radius
+    // must have merged, or one station shows up as two dots and two labels.
+    const RADIUS_M = 700;
+    for (const indices of byName.values()) {
+      for (let a = 0; a < indices.length; a++) {
+        for (let b = a + 1; b < indices.length; b++) {
+          const i = indices[a]!;
+          const j = indices[b]!;
+          const d = Math.hypot(
+            xz[i * 2]! - xz[j * 2]!,
+            xz[i * 2 + 1]! - xz[j * 2 + 1]!,
+          );
+          assert.ok(
+            d >= RADIUS_M,
+            `${areaNames[i]} appears as two areas only ${d.toFixed(0)} m ` +
+              'apart; they should have merged',
+          );
+        }
+      }
+    }
+
+    // The cases that prompted the rule, pinned by name and by which lines serve
+    // them. Distinct areas, and no line in common.
+    const areaOf = (name: string) => {
+      const i = areaNames.indexOf(name);
+      assert.ok(i >= 0, `${name} is not a station area`);
+      return i;
+    };
+    const linesOf = (i: number) =>
+      new Set(railwayIds.subarray(starts[i]!, starts[i + 1]!));
+
+    for (const [one, other] of [
+      ['西武新宿', '新宿西口'],
+      ['南新宿', '代々木'],
+    ] as const) {
+      const a = areaOf(one);
+      const b = areaOf(other);
+      assert.notEqual(a, b, `${one} and ${other} share an area`);
+      const shared = [...linesOf(a)].filter(r => linesOf(b).has(r));
+      assert.deepEqual(
+        shared,
+        [],
+        `${one} and ${other} are different stations but share a railway`,
+      );
+    }
   });
 
   test('stations of unordered lines are placed, not collapsed', async () => {
     const file = await load();
     const xz = file.f32('areaXZ');
-    const {areaNames, areaNamesAlt} = file.manifest;
+    const {areaNames} = file.manifest;
 
     const named = new Map<string, number>();
-    for (let i = 0; i < areaNames.length; i++) {
-      named.set(areaNames[i]!, i);
-      for (const alt of areaNamesAlt[i]!) named.set(alt, i);
-    }
+    for (let i = 0; i < areaNames.length; i++) named.set(areaNames[i]!, i);
 
     // A line whose running order we rejected has meaningless station arcs, so
     // sampling the route by arc put all of its stations at nearly one point:

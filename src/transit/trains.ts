@@ -65,15 +65,14 @@ export interface TimetableManifest {
   trainCount: number;
   stopCount: number;
   trainNumbers: string[];
-  /** Display name per clustered station area, parallel to the areaXZ chunk. */
-  areaNames: string[];
   /**
-   * Other names the same cluster's members go by, most-used first.
+   * Display name per clustered station area, parallel to the areaXZ chunk.
    *
-   * The 320 m clustering radius merges genuinely distinct adjacent stations, so
-   * a cluster can legitimately answer to several names.
+   * One name per area, because areas never span names — see the clustering rule
+   * in tools/build-timetable.ts. Stations only merge into one marker when the
+   * operators agree on what the station is called.
    */
-  areaNamesAlt: string[][];
+  areaNames: string[];
   /**
    * The same names romanised, from OSM's `name:en`.
    *
@@ -81,8 +80,6 @@ export interface TimetableManifest {
    * about 1% of areas — so this is always the same length and never empty.
    */
   areaNamesEn: string[];
-  /** `areaNamesAlt` romanised; falls back to the Japanese name where unmatched. */
-  areaNamesAltEn: string[][];
   attribution: string[];
 }
 

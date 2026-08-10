@@ -435,8 +435,7 @@ async function main(): Promise<void> {
     const major = timetableFile.u8('areaMajor');
     const railwayStarts = timetableFile.u32('areaRailwayStarts');
     const railwayList = timetableFile.u16('areaRailways');
-    const {areaNames, areaNamesAlt, areaNamesEn, areaNamesAltEn} =
-      timetableFile.manifest;
+    const {areaNames, areaNamesEn} = timetableFile.manifest;
 
     allStationData = new Float32Array(lines.length * 4);
     const areas = allStationData;
@@ -450,11 +449,8 @@ async function main(): Promise<void> {
         z: xz[i * 2 + 1]!,
         lines: lines[i]!,
         major: major[i] === 1,
-        ja: [areaNames[i] ?? '', ...(areaNamesAlt[i] ?? [])],
-        en: [
-          areaNamesEn[i] ?? areaNames[i] ?? '',
-          ...(areaNamesAltEn[i] ?? areaNamesAlt[i] ?? []),
-        ],
+        ja: areaNames[i] ?? '',
+        en: areaNamesEn[i] ?? areaNames[i] ?? '',
         railways: Array.from(
           railwayList.subarray(railwayStarts[i]!, railwayStarts[i + 1]!),
         ),

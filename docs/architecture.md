@@ -186,12 +186,16 @@ direction to follow. Height stays level past a terminus rather than sloping off 
 Measured across 57,874 carriage-to-carriage joints: 21 bends beyond 90° remain (0.036%), every one
 of them on a line containing a fold and none near a terminus.
 
-**Station areas.** Stations within 320 m of each other cluster into one marker, which is what makes
-Shinjuku and Ikebukuro announce themselves at network zoom. Two consequences are worth knowing:
+**Station areas.** Platforms cluster into one marker, which is what makes Shinjuku and Ikebukuro
+announce themselves at network zoom. Two rules govern it:
 
-- A cluster can span genuinely different stations, so it keeps **every** name its members go by
-  rather than the most common one. The modal-name rule dropped 西武新宿 — the terminus of a 47 km
-  line — because it tied 1–1 with 新宿西口 and lost on processing order.
+- **Only same-named platforms merge**, within 700 m. Proximity alone is not enough: 西武新宿 (Seibu)
+  and 新宿西口 (Toei Oedo) are 130 m apart, and 代々木 (JR) and 南新宿 (Odakyu) barely further — all
+  four are different stations on different lines, and merging them put two stations under one dot
+  and one label. A name is the operators' own answer to whether two platforms are one station, and
+  it is the strongest signal in the data. Where they agree — 新宿 across seven lines — one dot is
+  right; where they disagree, so are we. This also means an area carries exactly one name, and the
+  label layer needs no de-duplication.
 - Stations on the three lines whose running order we could not recover are placed from **raw N02
   station geometry**, not by arc along the route. Their arcs are meaningless, so sampling the route
   put every station of 東北線 within a few hundred metres of one another — 49 names including 上野
