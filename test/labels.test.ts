@@ -107,6 +107,83 @@ suite('station labels', () => {
     );
   });
 
+  test('a cluster keeps every name its members go by', async () => {
+    const file = await load();
+    const {areaNames, areaNamesAlt, areaNamesEn, areaNamesAltEn} =
+      file.manifest;
+    assert.equal(areaNamesAlt.length, areaNames.length);
+    assert.equal(areaNamesAltEn.length, areaNames.length);
+    for (let i = 0; i < areaNamesAlt.length; i++) {
+      assert.equal(
+        areaNamesAltEn[i]!.length,
+        areaNamesAlt[i]!.length,
+        `area ${areaNames[i]} has ${areaNamesAlt[i]!.length} alternate names ` +
+          `but ${areaNamesAltEn[i]!.length} romanisations`,
+      );
+      assert.ok(
+        !areaNamesAlt[i]!.includes(areaNames[i]!),
+        `area ${areaNames[i]} lists its own primary name as an alternate`,
+      );
+    }
+
+    // The case that started this: 西武新宿, the terminus of a 47 km line, shares
+    // a cluster with 新宿西口 and lost the name on a tie broken by processing
+    // order. Keeping only the modal name loses a major station outright.
+    const seibu = areaNames.findIndex(
+      (name, i) => name === '西武新宿' || areaNamesAlt[i]!.includes('西武新宿'),
+    );
+    assert.ok(seibu >= 0, '西武新宿 is not named by any station area');
+    const en = [areaNamesEn[seibu], ...areaNamesAltEn[seibu]!];
+    assert.ok(
+      en.includes('Seibu-Shinjuku'),
+      `西武新宿 romanises to none of ${en.join(', ')}`,
+    );
+  });
+
+  test('stations of unordered lines are placed, not collapsed', async () => {
+    const file = await load();
+    const xz = file.f32('areaXZ');
+    const {areaNames, areaNamesAlt} = file.manifest;
+
+    const named = new Map<string, number>();
+    for (let i = 0; i < areaNames.length; i++) {
+      named.set(areaNames[i]!, i);
+      for (const alt of areaNamesAlt[i]!) named.set(alt, i);
+    }
+
+    // A line whose running order we rejected has meaningless station arcs, so
+    // sampling the route by arc put all of its stations at nearly one point:
+    // 東北線 piled 49 names onto a single dot near 宇都宮, 90 km from most of
+    // them. They are placed from raw N02 station geometry instead.
+    for (const railway of file.manifest.railways) {
+      if (railway.hasService) continue;
+      const points: Array<[number, number]> = [];
+      for (const station of railway.stations) {
+        const index = named.get(station.title);
+        assert.ok(
+          index !== undefined,
+          `${railway.label}: ${station.title} has no station area`,
+        );
+        points.push([xz[index * 2]!, xz[index * 2 + 1]!]);
+      }
+      assert.ok(points.length > 5, `${railway.label} has too few stations`);
+
+      // Spread, not just count: collapsed stations all resolve to areas, they
+      // just resolve to the *same* one.
+      const xs = points.map(p => p[0]);
+      const zs = points.map(p => p[1]);
+      const spread = Math.hypot(
+        Math.max(...xs) - Math.min(...xs),
+        Math.max(...zs) - Math.min(...zs),
+      );
+      assert.ok(
+        spread > 20_000,
+        `${railway.label} spans only ${(spread / 1000).toFixed(1)} km — its ` +
+          'stations have collapsed onto one cluster',
+      );
+    }
+  });
+
   test('area railway membership is a well-formed ragged array', async () => {
     const file = await load();
     const starts = file.u32('areaRailwayStarts');

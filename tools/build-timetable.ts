@@ -257,6 +257,7 @@ async function main(): Promise<void> {
     z: number;
   }
   const stationsByKey = new Map<string, N02Station[]>();
+  const railwayKeys: string[] = [];
   for (const f of stationFc.features) {
     if (f.geometry.type !== 'LineString') continue;
     const coords = f.geometry.coordinates;
@@ -462,6 +463,9 @@ async function main(): Promise<void> {
     const hasService = !orderingSuspect;
 
     railwayIndex.set(id, railwayOut.length);
+    // The N02 join key per railway, kept so the station clusterer can fall back
+    // to raw station geometry for lines whose running order we rejected.
+    railwayKeys[railwayOut.length] = key;
     const polylineStart = routeStarts.length;
 
     if (hasService) {
@@ -737,20 +741,44 @@ async function main(): Promise<void> {
   const cellOf = (x: number, z: number) =>
     `${Math.floor(x / CLUSTER_RADIUS_M)},${Math.floor(z / CLUSTER_RADIUS_M)}`;
 
+  let unorderedPlaced = 0;
   for (let ri = 0; ri < railwayOut.length; ri++) {
     const railway = railwayOut[ri]!;
     const seen = new Set<string>();
-    for (const st of railway.stations) {
+
+    // A line whose running order we rejected has station arcs that mean nothing,
+    // so sampling the route by arc puts every one of its stations at roughly the
+    // same place: 東北線 alone piled 49 names — 上野, 品川, さいたま新都心, 久喜 —
+    // onto a single dot near 宇都宮, 90 km from most of them.
+    //
+    // The arc is the broken part, not the position. N02 gives each station its
+    // own geometry, so for these lines we place stations directly from that and
+    // ignore the ordering entirely. Refusing to run trains on a line we cannot
+    // order does not mean we cannot say where its stations are.
+    const positions: Array<{id: string; title: string; x: number; z: number}> =
+      railway.hasService
+        ? []
+        : (stationsByKey.get(railwayKeys[ri] ?? '') ?? []).map(st => ({
+            id: st.id,
+            title: st.name,
+            x: st.x,
+            z: st.z,
+          }));
+    if (!railway.hasService) unorderedPlaced += positions.length;
+
+    for (const st of railway.hasService ? railway.stations : positions) {
       if (seen.has(st.id)) continue; // a loop repeats its closing station
       seen.add(st.id);
 
-      const point = samplePolyline(
-        routePoints,
-        routeStarts,
-        railway,
-        st.arc,
-        routeArcs,
-      );
+      const point = railway.hasService
+        ? samplePolyline(
+            routePoints,
+            routeStarts,
+            railway,
+            (st as {arc: number}).arc,
+            routeArcs,
+          )
+        : (st as {x: number; z: number});
       if (!point) continue;
 
       let target: AreaBuild | undefined;
@@ -854,7 +882,9 @@ async function main(): Promise<void> {
   /** 1 for a station named in major-stations.json; see that file for why. */
   const areaMajor = new Uint8Array(areas.length);
   const areaNames: string[] = [];
+  const areaNamesAlt: string[][] = [];
   const areaNamesEn: string[] = [];
+  const areaNamesAltEn: string[][] = [];
   let romanised = 0;
   for (let i = 0; i < areas.length; i++) {
     const a = areas[i]!;
@@ -873,36 +903,76 @@ async function main(): Promise<void> {
     areaNames.push(bestName);
     areaMajor[i] = major.has(bestName) ? 1 : 0;
 
+    // Other names this cluster's members go by. A 320 m radius merges genuinely
+    // distinct adjacent stations — 西武新宿 and 新宿西口 are 130 m apart — and
+    // keeping only the modal name loses one of them outright, on a tie broken by
+    // nothing more than which railway happened to be processed first. That is
+    // how Seibu-Shinjuku, the terminus of a 47 km line, went unlabelled.
+    const alt = [...a.names]
+      .filter(([name]) => name !== bestName)
+      .sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))
+      .map(([name]) => name);
+    areaNamesAlt.push(alt);
+
+    // Romanise each of the cluster's names in its own right.
+    //
     // Prefer an OSM station whose Japanese name matches, at any distance within
-    // the radius, over a nearer one that does not: several of these clusters sit
-    // between two differently-named stations, and the nearest is often the wrong
-    // one. 新宿 and 新線新宿 are 200 m apart and romanise differently.
+    // the radius, over a nearer one that does not: these clusters sit between
+    // adjacent stations, and the nearest is often the wrong one. 新宿 and
+    // 新線新宿 are 200 m apart and romanise differently.
     const cx = Math.floor(a.x / NAME_RADIUS_M);
     const cz = Math.floor(a.z / NAME_RADIUS_M);
-    let matched: string | null = null;
-    let nearest: string | null = null;
-    let bestDistance = NAME_RADIUS_M * NAME_RADIUS_M;
-    let bestMatchDistance = Infinity;
+    const nearby: OsmStation[] = [];
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
         for (const st of nameGrid.get(`${cx + dx},${cz + dz}`) ?? []) {
-          const d = (st.x - a.x) ** 2 + (st.z - a.z) ** 2;
-          if (d > NAME_RADIUS_M * NAME_RADIUS_M) continue;
-          if (st.ja === bestName && d < bestMatchDistance) {
-            bestMatchDistance = d;
-            matched = st.en;
-          }
-          if (d < bestDistance) {
-            bestDistance = d;
-            nearest = st.en;
+          if ((st.x - a.x) ** 2 + (st.z - a.z) ** 2 <= NAME_RADIUS_M ** 2) {
+            nearby.push(st);
           }
         }
       }
     }
-    const en = matched ?? nearest;
+    const distanceTo = (st: OsmStation) =>
+      (st.x - a.x) ** 2 + (st.z - a.z) ** 2;
+
+    const romanise = (name: string, allowNearest: boolean): string | null => {
+      let matched: string | null = null;
+      let best = Infinity;
+      for (const st of nearby) {
+        if (st.ja !== name) continue;
+        const d = distanceTo(st);
+        if (d < best) {
+          best = d;
+          matched = st.en;
+        }
+      }
+      if (matched || !allowNearest) return matched;
+      // Only the primary name falls back to the nearest station of any name: an
+      // alternate with no match is better dropped than mislabelled with its
+      // neighbour's reading.
+      let nearest: string | null = null;
+      let bestAny = Infinity;
+      for (const st of nearby) {
+        const d = distanceTo(st);
+        if (d < bestAny) {
+          bestAny = d;
+          nearest = st.en;
+        }
+      }
+      return nearest;
+    };
+
+    const en = romanise(bestName, true);
     if (en) romanised++;
     areaNamesEn.push(en ?? bestName);
+    areaNamesAltEn.push(alt.map(name => romanise(name, false) ?? name));
   }
+  const disagreeing = areaNamesAlt.filter(a => a.length > 0);
+  log(
+    `  ${disagreeing.length}/${areas.length} areas carry more than one name ` +
+      `(most is ${Math.max(0, ...areaNamesAlt.map(a => a.length)) + 1}); ` +
+      `${unorderedPlaced} stations on unordered lines placed from raw geometry`,
+  );
   log(
     `  ${romanised}/${areas.length} station areas have an English name ` +
       `(${((romanised / areas.length) * 100).toFixed(0)}%)`,
@@ -1001,7 +1071,9 @@ async function main(): Promise<void> {
       stopCount: stopStation.length,
       trainNumbers,
       areaNames,
+      areaNamesAlt,
       areaNamesEn,
+      areaNamesAltEn,
       attribution: [
         '公共交通オープンデータセンター (CC BY 4.0)',
         '国土数値情報 N02 鉄道データ (国土交通省)',

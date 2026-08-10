@@ -68,12 +68,21 @@ export interface TimetableManifest {
   /** Display name per clustered station area, parallel to the areaXZ chunk. */
   areaNames: string[];
   /**
+   * Other names the same cluster's members go by, most-used first.
+   *
+   * The 320 m clustering radius merges genuinely distinct adjacent stations, so
+   * a cluster can legitimately answer to several names.
+   */
+  areaNamesAlt: string[][];
+  /**
    * The same names romanised, from OSM's `name:en`.
    *
    * Falls back to the Japanese name where OSM has no station within range —
    * about 1% of areas — so this is always the same length and never empty.
    */
   areaNamesEn: string[];
+  /** `areaNamesAlt` romanised; falls back to the Japanese name where unmatched. */
+  areaNamesAltEn: string[][];
   attribution: string[];
 }
 

@@ -83,7 +83,9 @@ const check = await page.evaluate(() => {
     // Nearest station on screen that carries this exact text.
     let best = Infinity;
     for (const area of areas) {
-      if (area.ja !== el.textContent && area.en !== el.textContent) continue;
+      // Labels can carry several names joined; match on the primary.
+      if (!el.textContent.startsWith(area.ja[0]) &&
+          !el.textContent.startsWith(area.en[0])) continue;
       const p = project(area.x, area.z);
       if (!p) continue;
       const d = Math.hypot(p[0] - lx, p[1] - ly);
@@ -102,6 +104,16 @@ console.log(
 
 // A label is drawn just above its dot, so a small offset is expected; anything
 // beyond this is not pointing at the station any more.
+// Two labels reading the same station is always wrong: the clustering radius
+// splits Shinjuku and Tokyo in two, and the dedupe that collapses them once
+// compared arrays by reference, which is silently always false.
+const primaries = check.map(c => c.text.split(' · ')[0]);
+const repeated = primaries.filter((p, i) => primaries.indexOf(p) !== i);
+if (repeated.length) {
+  console.error(`duplicate labels: ${[...new Set(repeated)].join(', ')}`);
+  process.exitCode = 1;
+}
+
 const MAX_OFFSET_PX = 40;
 const stray = check.filter(c => !(c.distance <= MAX_OFFSET_PX));
 if (stray.length) {

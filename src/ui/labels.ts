@@ -24,8 +24,17 @@ export interface StationArea {
   lines: number;
   /** Named in data/curated/major-stations.json — labelled at every zoom. */
   major: boolean;
-  ja: string;
-  en: string;
+  /**
+   * Every name this cluster's members go by, most-used first.
+   *
+   * Usually one. A 320 m clustering radius merges genuinely distinct adjacent
+   * stations, so 77 of 1840 areas carry two or more — 新宿西口 and 西武新宿 are
+   * 130 m apart, and 仲御徒町 / 上野広小路 / 上野御徒町 / 御徒町 is a real
+   * four-station interchange. Keeping only the first would drop the others on a
+   * tie broken by nothing but processing order.
+   */
+  ja: string[];
+  en: string[];
   /** Railway indices serving this area, for legend filtering. */
   railways: number[];
 }
@@ -63,24 +72,54 @@ const RANGE_EXPONENT = 1.6;
  */
 const FILTERED_RANGE_BOOST = 4;
 
-/** Half-extent used for de-collision, in pixels. Deliberately generous. */
-const LABEL_HALF_WIDTH = 46;
-const LABEL_HALF_HEIGHT = 11;
+/**
+ * Names to show for one cluster before giving up.
+ *
+ * Two covers all but eight areas. Past three the label stops being a label.
+ */
+const MAX_NAMES_PER_LABEL = 3;
 
 /**
- * Two labels for the same station within this many pixels collapse to one.
+ * Rough half-width of a label, in pixels, from its text.
+ *
+ * Estimated rather than measured: `getBoundingClientRect` on every candidate
+ * every frame would force a layout per label. The constants are per-character
+ * advances at the two font sizes in use — CJK is close to square, latin about
+ * half — and only feed de-collision, where being a few pixels out costs nothing.
+ * A fixed width was wrong in both directions: it let "Meiji-jingumae 'Harajuku'"
+ * overlap its neighbours and kept short names further apart than they needed.
+ */
+function halfWidthOf(text: string, major: boolean): number {
+  let width = 0;
+  for (const ch of text)
+    width += /[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.52;
+  return (width * (major ? 13 : 11)) / 2;
+}
+
+const LABEL_HALF_HEIGHT = 11;
+/** Used where a label's own text is not known yet, as a conservative stand-in. */
+const LABEL_HALF_WIDTH = 46;
+
+/**
+ * Two clusters sharing a name within this many **metres** are the same station.
  *
  * The 320 m clustering radius splits some big interchanges across two areas —
- * Shinjuku and Tokyo both come through twice — so the same station can
- * legitimately reach the placement pass more than once. Bounded by distance
- * rather than suppressed outright because Kanto does contain genuinely different
- * stations that share a name, and those deserve both labels.
+ * Shinjuku and Tokyo both come through twice — so the same station can reach the
+ * placement pass more than once. Bounded rather than suppressed outright because
+ * Kanto does contain genuinely different stations that share a name, and those
+ * deserve both labels.
  *
- * Matched on the *Japanese* name whatever language is being displayed: OSM
- * romanises the two halves of Tokyo differently, as "Tōkyō" and "Tokyo", so
- * comparing display text would let that pair through as two distinct places.
+ * In world space, not screen space. A pixel radius holds only at the zoom it was
+ * tuned at: the two halves of Shinjuku are 300 m apart, which is under any
+ * sensible pixel threshold when zoomed out and far over it once you are close
+ * enough to read the station — so "Shinjuku" appeared twice exactly when the
+ * label mattered most.
+ *
+ * Matched on the *Japanese* name whatever language is displayed: OSM romanises
+ * the two halves of Tokyo differently, as "Tōkyō" and "Tokyo", so comparing
+ * display text would let that pair through as two distinct places.
  */
-const DUPLICATE_RADIUS_PX = 500;
+const DUPLICATE_RADIUS_M = 700;
 
 interface Candidate {
   area: StationArea;
@@ -88,6 +127,8 @@ interface Candidate {
   screenY: number;
   depth: number;
   priority: number;
+  text: string;
+  halfWidth: number;
 }
 
 export class StationLabels {
@@ -136,6 +177,12 @@ export class StationLabels {
   /** Restrict labels to areas served by at least one of these railways. */
   setVisibleRailways(railways: Set<number> | null): void {
     this.visibleRailways = railways;
+  }
+
+  /** A cluster's names in the chosen language, joined. */
+  private textFor(area: StationArea): string {
+    const names = this.language === 'ja' ? area.ja : area.en;
+    return names.slice(0, MAX_NAMES_PER_LABEL).join(' · ');
   }
 
   private element(index: number): HTMLElement {
@@ -225,12 +272,15 @@ export class StationLabels {
       const screenY = (0.5 - ndcY * 0.5) * height;
       if (this.underPanel(screenX, screenY)) continue;
 
+      const text = this.textFor(area);
       candidates.push({
         area,
         screenX,
         screenY,
         depth: distance,
         priority: (area.major ? 1000 : 0) + area.lines,
+        text,
+        halfWidth: halfWidthOf(text, area.major),
       });
     }
 
@@ -244,22 +294,27 @@ export class StationLabels {
     placed.length = 0;
     for (const candidate of candidates) {
       if (placed.length >= MAX_LABELS) break;
-      const text =
-        this.language === 'ja' ? candidate.area.ja : candidate.area.en;
       let collides = false;
       for (const other of placed) {
-        const dx = Math.abs(candidate.screenX - other.screenX);
-        const dy = Math.abs(candidate.screenY - other.screenY);
-        if (dx < LABEL_HALF_WIDTH * 2 && dy < LABEL_HALF_HEIGHT * 2) {
+        // Overlap, using each label's own estimated width rather than one fixed
+        // figure — "Shinjuku-nishiguchi · Seibu-Shinjuku" needs several times the
+        // room of "Ueno".
+        if (
+          Math.abs(candidate.screenX - other.screenX) <
+            candidate.halfWidth + other.halfWidth &&
+          Math.abs(candidate.screenY - other.screenY) < LABEL_HALF_HEIGHT * 2
+        ) {
           collides = true;
           break;
         }
-        const otherText =
-          this.language === 'ja' ? other.area.ja : other.area.en;
+        // The same station reached twice through two clusters. Compared in world
+        // space and on the primary Japanese name; see DUPLICATE_RADIUS_M.
         if (
-          text === otherText &&
-          dx < DUPLICATE_RADIUS_PX &&
-          dy < DUPLICATE_RADIUS_PX
+          candidate.area.ja[0] === other.area.ja[0] &&
+          Math.hypot(
+            candidate.area.x - other.area.x,
+            candidate.area.z - other.area.z,
+          ) < DUPLICATE_RADIUS_M
         ) {
           collides = true;
           break;
@@ -269,9 +324,8 @@ export class StationLabels {
     }
 
     for (let i = 0; i < placed.length; i++) {
-      const {area, screenX, screenY} = placed[i]!;
+      const {area, screenX, screenY, text} = placed[i]!;
       const el = this.element(i);
-      const text = this.language === 'ja' ? area.ja : area.en;
       if (el.textContent !== text) el.textContent = text;
       el.classList.toggle('major', area.major);
       // translate(-50%, ...) centres the label on its dot without measuring it,

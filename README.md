@@ -34,7 +34,12 @@ for another.
 Which ones show is importance against distance: zoomed out to the whole region only the six
 national hubs are labelled, and more fill in as the camera closes on somewhere. Romanisation comes
 from OSM's `name:en` — nothing in 日暮里 says "Nippori", so the reading has to come from a source
-that records it — and covers 99% of the 1774 clustered station areas.
+that records it — and covers 99% of the 1840 clustered station areas.
+
+A cluster can answer to more than one name and all of them are shown: 新宿西口 · 西武新宿 are 130 m
+apart, closer than the 320 m clustering radius, and 仲御徒町 / 上野広小路 / 上野御徒町 / 御徒町 is a
+real four-station interchange. Keeping only the most common name dropped the rest on a tie broken
+by nothing but processing order.
 
 **Filtering:** tick a company in the legend to show only its lines, or tick individual lines. An
 unticked box means *no opinion*, so nothing ticked shows everything, and a ticked company narrows

@@ -186,6 +186,17 @@ direction to follow. Height stays level past a terminus rather than sloping off 
 Measured across 57,874 carriage-to-carriage joints: 21 bends beyond 90° remain (0.036%), every one
 of them on a line containing a fold and none near a terminus.
 
+**Station areas.** Stations within 320 m of each other cluster into one marker, which is what makes
+Shinjuku and Ikebukuro announce themselves at network zoom. Two consequences are worth knowing:
+
+- A cluster can span genuinely different stations, so it keeps **every** name its members go by
+  rather than the most common one. The modal-name rule dropped 西武新宿 — the terminus of a 47 km
+  line — because it tied 1–1 with 新宿西口 and lost on processing order.
+- Stations on the three lines whose running order we could not recover are placed from **raw N02
+  station geometry**, not by arc along the route. Their arcs are meaningless, so sampling the route
+  put every station of 東北線 within a few hundred metres of one another — 49 names including 上野
+  and 品川 on one dot near 宇都宮. The ordering is broken; the positions are not.
+
 **Track height.** Routes carry a `routeY` per point, so a train arrives at the platform the x-ray
 draws rather than gliding over the station roof. N02 is flat — it says where a line runs, never
 how deep — so the heights come from OSM inside mapped complexes (`tools/lib/track-depth.ts`).
