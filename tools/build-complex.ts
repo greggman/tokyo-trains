@@ -10,7 +10,6 @@
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {geoToEnu} from '../src/core/geo.ts';
-import {triangulate} from './lib/triangulate.ts';
 import {writeStn, type PendingChunk} from './lib/stn-write.ts';
 import {ensureDir, ASSETS, RAW_OSM, CURATED} from './lib/paths.ts';
 import {log, bytes} from './lib/http.ts';
@@ -76,15 +75,22 @@ interface LevelSpec {
   >;
 }
 
-/** Vertical extent to give each category, in metres relative to its floor. */
+/**
+ * Height above its floor at which each category is drawn, in metres.
+ *
+ * Only the two enclosing categories have any extent: a wall runs from floor to
+ * ceiling, an entrance from the street down. Everything else is a line on its
+ * floor, so its part's `minY` is exactly the level's height — which is what the
+ * depth regression test compares train height against.
+ */
 const EXTRUSION: Record<Category, {base: number; top: number}> = {
   wall: {base: 0, top: 4.2},
-  floor: {base: -0.6, top: 0},
-  platform: {base: -0.6, top: 0},
-  footway: {base: -0.1, top: 0},
-  steps: {base: -0.2, top: 0},
-  rail: {base: -0.15, top: 0},
   entrance: {base: 0, top: 3},
+  floor: {base: 0, top: 0},
+  platform: {base: 0, top: 0},
+  footway: {base: 0, top: 0},
+  steps: {base: 0, top: 0},
+  rail: {base: 0, top: 0},
 };
 
 /**
@@ -93,12 +99,11 @@ const EXTRUSION: Record<Category, {base: number; top: number}> = {
  */
 const MAX_LEVEL = 3;
 
-/** Half-width in metres for line-like features extruded into ribbons. */
-const RIBBON_WIDTH: Partial<Record<Category, number>> = {
-  footway: 1.6,
-  steps: 1.8,
-  rail: 1.5,
-};
+/** Spacing of the vertical ties that make a wall read as a plane. */
+const WALL_TIE_SPACING_M = 6;
+
+/** A second outline above a platform, so its edge reads at a glance. */
+const PLATFORM_EDGE_LIFT_M = 1.1;
 
 function parseLevels(value: string | undefined): number[] {
   if (value === undefined) return [];
@@ -149,120 +154,108 @@ function classify(tags: Record<string, string>): Category | null {
   return null;
 }
 
-/** Growable mesh accumulator; one per (subArea, category) bucket. */
-class MeshBuilder {
-  readonly positions: number[] = [];
-  readonly normals: number[] = [];
-  readonly indices: number[] = [];
+/**
+ * Growable line accumulator; one per (subArea, category) bucket.
+ *
+ * The x-ray is drawn as edges, not shells. Translucent surfaces read as fog:
+ * hundreds of overlapping planes average out into a haze where nothing has a
+ * boundary, and the corridors — the part a station is actually *for* — disappear
+ * into it entirely. Lines have boundaries by construction, so a wall reads as a
+ * wall and a passage reads as a passage.
+ *
+ * It also removes the need for order-independent transparency: additive lines
+ * commute, so there is nothing to sort and no multi-target accumulation pass.
+ */
+class LineBuilder {
+  /** Interleaved xyz. */
+  readonly points: number[] = [];
+  /** Index of the first point of each segment; the second is always +1. */
+  readonly segments: number[] = [];
 
-  vertex(
-    x: number,
-    y: number,
-    z: number,
-    nx: number,
-    ny: number,
-    nz: number,
-  ): number {
-    const i = this.positions.length / 3;
-    this.positions.push(x, y, z);
-    this.normals.push(nx, ny, nz);
+  private vertex(x: number, y: number, z: number): number {
+    const i = this.points.length / 3;
+    this.points.push(x, y, z);
     return i;
   }
 
-  triangle(a: number, b: number, c: number): void {
-    this.indices.push(a, b, c);
-  }
-
-  /** Vertical quad along a segment, for walls. */
-  wall(
+  /** A segment between two explicit points. */
+  edge(
     x0: number,
+    y0: number,
     z0: number,
     x1: number,
+    y1: number,
     z1: number,
-    base: number,
-    top: number,
   ): void {
-    const dx = x1 - x0;
-    const dz = z1 - z0;
-    const len = Math.hypot(dx, dz);
-    if (len < 1e-6) return;
-    const nx = -dz / len;
-    const nz = dx / len;
-
-    const a = this.vertex(x0, base, z0, nx, 0, nz);
-    const b = this.vertex(x1, base, z1, nx, 0, nz);
-    const c = this.vertex(x0, top, z0, nx, 0, nz);
-    const d = this.vertex(x1, top, z1, nx, 0, nz);
-    this.triangle(a, b, c);
-    this.triangle(c, b, d);
+    if (Math.abs(x1 - x0) + Math.abs(y1 - y0) + Math.abs(z1 - z0) < 1e-6)
+      return;
+    const a = this.vertex(x0, y0, z0);
+    this.vertex(x1, y1, z1);
+    this.segments.push(a);
   }
 
-  /** Horizontal ribbon along a polyline, for walkways and track. */
-  ribbon(points: number[], y: number, halfWidth: number): void {
-    for (let i = 0; i + 3 < points.length; i += 2) {
-      const x0 = points[i]!;
-      const z0 = points[i + 1]!;
-      const x1 = points[i + 2]!;
-      const z1 = points[i + 3]!;
-      const dx = x1 - x0;
-      const dz = z1 - z0;
-      const len = Math.hypot(dx, dz);
-      if (len < 1e-6) continue;
-      const ox = (-dz / len) * halfWidth;
-      const oz = (dx / len) * halfWidth;
-
-      const a = this.vertex(x0 - ox, y, z0 - oz, 0, 1, 0);
-      const b = this.vertex(x0 + ox, y, z0 + oz, 0, 1, 0);
-      const c = this.vertex(x1 - ox, y, z1 - oz, 0, 1, 0);
-      const d = this.vertex(x1 + ox, y, z1 + oz, 0, 1, 0);
-      this.triangle(a, b, c);
-      this.triangle(c, b, d);
+  /** A polyline at one height. */
+  polyline(coords: number[], y: number, close = false): void {
+    const n = coords.length / 2;
+    for (let i = 0; i + 1 < n; i++) {
+      this.edge(
+        coords[i * 2]!,
+        y,
+        coords[i * 2 + 1]!,
+        coords[(i + 1) * 2]!,
+        y,
+        coords[(i + 1) * 2 + 1]!,
+      );
+    }
+    if (close && n > 2) {
+      this.edge(
+        coords[(n - 1) * 2]!,
+        y,
+        coords[(n - 1) * 2 + 1]!,
+        coords[0]!,
+        y,
+        coords[1]!,
+      );
     }
   }
 
-  /** Slab from a closed ring: triangulated top and bottom plus side walls. */
-  slab(ring: Float64Array, base: number, top: number): void {
-    const tris = triangulate(ring);
-    if (tris.length === 0) return;
-    const n = ring.length / 2;
+  /**
+   * A wall: its line at floor and ceiling, tied by verticals.
+   *
+   * Two rails and a ladder is enough to read as a surface without being one —
+   * the eye completes the plane, and the gaps are what let you see through to
+   * the level below.
+   */
+  wall(coords: number[], base: number, top: number, tieEveryM: number): void {
+    this.polyline(coords, base);
+    this.polyline(coords, top);
 
-    const topStart = this.positions.length / 3;
+    const n = coords.length / 2;
+    let since = Infinity;
     for (let i = 0; i < n; i++) {
-      this.vertex(ring[i * 2]!, top, ring[i * 2 + 1]!, 0, 1, 0);
-    }
-    const bottomStart = this.positions.length / 3;
-    for (let i = 0; i < n; i++) {
-      this.vertex(ring[i * 2]!, base, ring[i * 2 + 1]!, 0, -1, 0);
-    }
-
-    for (let i = 0; i < tris.length; i += 3) {
-      this.triangle(
-        topStart + tris[i]!,
-        topStart + tris[i + 1]!,
-        topStart + tris[i + 2]!,
-      );
-      this.triangle(
-        bottomStart + tris[i + 2]!,
-        bottomStart + tris[i + 1]!,
-        bottomStart + tris[i]!,
-      );
-    }
-
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      this.wall(
-        ring[i * 2]!,
-        ring[i * 2 + 1]!,
-        ring[j * 2]!,
-        ring[j * 2 + 1]!,
-        base,
-        top,
-      );
+      if (i > 0) {
+        since += Math.hypot(
+          coords[i * 2]! - coords[(i - 1) * 2]!,
+          coords[i * 2 + 1]! - coords[(i - 1) * 2 + 1]!,
+        );
+      }
+      // Always tie the ends; between them only often enough to read as solid.
+      if (i === 0 || i === n - 1 || since >= tieEveryM) {
+        this.edge(
+          coords[i * 2]!,
+          base,
+          coords[i * 2 + 1]!,
+          coords[i * 2]!,
+          top,
+          coords[i * 2 + 1]!,
+        );
+        since = 0;
+      }
     }
   }
 
   get isEmpty(): boolean {
-    return this.indices.length === 0;
+    return this.segments.length === 0;
   }
 }
 
@@ -354,12 +347,12 @@ async function main(): Promise<void> {
       return level * per + (overrides[subId]?.levelOffsetM ?? 0);
     };
 
-    const buckets = new Map<string, MeshBuilder>();
-    const bucketOf = (subId: string, category: Category): MeshBuilder => {
+    const buckets = new Map<string, LineBuilder>();
+    const bucketOf = (subId: string, category: Category): LineBuilder => {
       const key = `${subId}|${category}`;
       let b = buckets.get(key);
       if (!b) {
-        b = new MeshBuilder();
+        b = new LineBuilder();
         buckets.set(key, b);
       }
       return b;
@@ -454,24 +447,21 @@ async function main(): Promise<void> {
           const base = floor + extent.base;
           const top = floor + extent.top;
 
-          if (closed && (category === 'floor' || category === 'platform')) {
-            // Drop the duplicated closing vertex before triangulating.
-            const ring = new Float64Array(coords.slice(0, coords.length - 2));
-            if (ring.length >= 6) mesh.slab(ring, base, top);
-          } else if (category === 'wall') {
-            for (let i = 0; i + 3 < coords.length; i += 2) {
-              mesh.wall(
-                coords[i]!,
-                coords[i + 1]!,
-                coords[i + 2]!,
-                coords[i + 3]!,
-                base,
-                top,
-              );
+          if (category === 'wall') {
+            mesh.wall(coords, base, top, WALL_TIE_SPACING_M);
+          } else if (
+            closed &&
+            (category === 'floor' || category === 'platform')
+          ) {
+            // Floor plate outline, plus a head-height repeat so a room reads as
+            // a volume rather than a sticker on the ground.
+            mesh.polyline(coords, top, true);
+            if (category === 'platform') {
+              mesh.polyline(coords, top + PLATFORM_EDGE_LIFT_M, true);
             }
           } else {
-            const width = RIBBON_WIDTH[category] ?? 1.0;
-            mesh.ribbon(coords, top, width);
+            // Circulation and track are lines in the source and stay lines here.
+            mesh.polyline(coords, top);
           }
           bump(`${subId}|${category}`);
         }
@@ -482,40 +472,39 @@ async function main(): Promise<void> {
     interface Part {
       subArea: string;
       category: Category;
-      indexOffset: number;
-      indexCount: number;
+      /** Index of the first segment of this part. */
+      segmentOffset: number;
+      segmentCount: number;
       minY: number;
       maxY: number;
     }
 
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const indices: number[] = [];
+    const points: number[] = [];
+    const segments: number[] = [];
     const parts: Part[] = [];
 
     for (const [key, mesh] of [...buckets].sort()) {
       if (mesh.isEmpty) continue;
       const [subArea, category] = key.split('|') as [string, Category];
-      const vertexOffset = positions.length / 3;
-      const indexOffset = indices.length;
+      const pointOffset = points.length / 3;
+      const segmentOffset = segments.length;
 
       let minY = Infinity;
       let maxY = -Infinity;
-      for (let i = 0; i < mesh.positions.length; i += 3) {
-        const y = mesh.positions[i + 1]!;
+      for (let i = 0; i < mesh.points.length; i += 3) {
+        const y = mesh.points[i + 1]!;
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
       }
 
-      positions.push(...mesh.positions);
-      normals.push(...mesh.normals);
-      for (const idx of mesh.indices) indices.push(idx + vertexOffset);
+      points.push(...mesh.points);
+      for (const seg of mesh.segments) segments.push(seg + pointOffset);
 
       parts.push({
         subArea,
         category,
-        indexOffset,
-        indexCount: indices.length - indexOffset,
+        segmentOffset,
+        segmentCount: segments.length - segmentOffset,
         minY,
         maxY,
       });
@@ -527,19 +516,18 @@ async function main(): Promise<void> {
     let maxZ = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
-    for (let i = 0; i < positions.length; i += 3) {
-      minX = Math.min(minX, positions[i]!);
-      maxX = Math.max(maxX, positions[i]!);
-      minY = Math.min(minY, positions[i + 1]!);
-      maxY = Math.max(maxY, positions[i + 1]!);
-      minZ = Math.min(minZ, positions[i + 2]!);
-      maxZ = Math.max(maxZ, positions[i + 2]!);
+    for (let i = 0; i < points.length; i += 3) {
+      minX = Math.min(minX, points[i]!);
+      maxX = Math.max(maxX, points[i]!);
+      minY = Math.min(minY, points[i + 1]!);
+      maxY = Math.max(maxY, points[i + 1]!);
+      minZ = Math.min(minZ, points[i + 2]!);
+      maxZ = Math.max(maxZ, points[i + 2]!);
     }
 
     const chunks: PendingChunk[] = [
-      {name: 'positions', fmt: 'f32x3', data: Float32Array.from(positions)},
-      {name: 'normals', fmt: 'f32x3', data: Float32Array.from(normals)},
-      {name: 'indices', fmt: 'u32', data: Uint32Array.from(indices)},
+      {name: 'points', fmt: 'f32x3', data: Float32Array.from(points)},
+      {name: 'segments', fmt: 'u32', data: Uint32Array.from(segments)},
     ];
 
     const outPath = join(ASSETS, `complex-${complex.id}.stn`);
@@ -576,7 +564,7 @@ async function main(): Promise<void> {
     }
     for (const [k, v] of [...counts].sort()) log(`    ${k.padEnd(34)} ${v}`);
     log(
-      `  ${positions.length / 3} vertices, ${indices.length / 3} triangles, ` +
+      `  ${points.length / 3} vertices, ${segments.length} line segments, ` +
         `${parts.length} parts, ${bytes(size)}`,
     );
     log(

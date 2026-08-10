@@ -83,23 +83,82 @@ const MAX_CARS = 6000;
  */
 const TRACK_OFFSET_WIDTHS = 1.05;
 
-/** X-ray palette by category: linear rgb, then baseAlpha / fresnel power / amount. */
-//
-// The weighting is deliberate and hard-won: platforms are 32-570 triangles each
-// while the concourse is ~9000, so equal alpha buries exactly the thing the view
-// exists to show. Platforms are the subject and read brightest; walls and floors
-// are the vessel; track is context.
+/**
+ * X-ray palette by category, as line styles.
+ *
+ * The ordering here is the whole argument of the view. A station complex is a
+ * circulation diagram that happens to have walls, so the passages, stairs and
+ * platform edges are drawn wide, bright and fully opaque, and the enclosure is
+ * drawn thin and faint. Weighting them equally is what made the previous surface
+ * version unreadable: 1742 wall ways against 783 footways simply drowned the
+ * corridors, and the corridors are the part that says how the place works.
+ *
+ * `depthCue` is off for circulation on purpose — a passage on the far side of the
+ * complex is as informative as one nearby — and on for the enclosure, which is
+ * what gives the drawing its front-to-back.
+ */
 const XRAY_STYLE: Record<
   string,
-  {color: [number, number, number]; alpha: number}
+  {
+    color: [number, number, number];
+    alpha: number;
+    width: number;
+    brightness: number;
+    depthCue: number;
+  }
 > = {
-  wall: {color: [0.34, 0.58, 0.86], alpha: 0.14},
-  floor: {color: [0.22, 0.42, 0.66], alpha: 0.1},
-  platform: {color: [1.0, 0.72, 0.22], alpha: 0.95},
-  footway: {color: [0.34, 0.78, 0.66], alpha: 0.3},
-  steps: {color: [0.7, 0.55, 0.95], alpha: 0.4},
-  rail: {color: [0.85, 0.34, 0.4], alpha: 0.16},
-  entrance: {color: [0.95, 0.88, 0.42], alpha: 0.55},
+  // Circulation: the subject.
+  footway: {
+    color: [0.3, 0.95, 0.78],
+    alpha: 0.85,
+    width: 1.7,
+    brightness: 1,
+    depthCue: 0.25,
+  },
+  steps: {
+    color: [0.78, 0.6, 1.0],
+    alpha: 1,
+    width: 2.4,
+    brightness: 1.35,
+    depthCue: 0,
+  },
+  entrance: {
+    color: [1.0, 0.93, 0.45],
+    alpha: 1,
+    width: 2.6,
+    brightness: 1.4,
+    depthCue: 0,
+  },
+  // Platforms: where circulation meets the trains.
+  platform: {
+    color: [1.0, 0.72, 0.22],
+    alpha: 0.95,
+    width: 2,
+    brightness: 1.15,
+    depthCue: 0.2,
+  },
+  // Enclosure: the vessel, not the subject.
+  wall: {
+    color: [0.32, 0.55, 0.85],
+    alpha: 0.42,
+    width: 1,
+    brightness: 0.85,
+    depthCue: 1,
+  },
+  floor: {
+    color: [0.2, 0.4, 0.66],
+    alpha: 0.26,
+    width: 1,
+    brightness: 0.7,
+    depthCue: 1,
+  },
+  rail: {
+    color: [0.9, 0.4, 0.45],
+    alpha: 0.45,
+    width: 1.2,
+    brightness: 0.9,
+    depthCue: 0.6,
+  },
 };
 
 interface ComplexManifest {
@@ -122,22 +181,38 @@ function buildComplexGeometry(file: {
   const partColors: F32 = new Float32Array(parts.length * 4);
   const partParams: F32 = new Float32Array(parts.length * 4);
 
+  const segments = file.u32('segments');
+  // Part index per segment, so the whole complex is one draw call rather than
+  // one per (subArea, category) bucket.
+  const segmentPart: U32 = new Uint32Array(segments.length);
+
   for (let i = 0; i < parts.length; i++) {
-    const style = XRAY_STYLE[parts[i]!.category] ?? {
+    const part = parts[i]!;
+    const style = XRAY_STYLE[part.category] ?? {
       color: [0.5, 0.5, 0.5] as [number, number, number],
-      alpha: 0.25,
+      alpha: 0.3,
+      width: 1,
+      brightness: 1,
+      depthCue: 1,
     };
     partColors.set(style.color, i * 4);
-    partParams[i * 4] = style.alpha;
-    partParams[i * 4 + 1] = 2.2; // fresnel power
-    partParams[i * 4 + 2] = 0.85; // fresnel amount
-    partParams[i * 4 + 3] = 1; // emphasis
+    partColors[i * 4 + 3] = style.alpha;
+    partParams[i * 4] = style.width;
+    partParams[i * 4 + 1] = style.brightness;
+    partParams[i * 4 + 2] = style.depthCue;
+    partParams[i * 4 + 3] = 0;
+
+    segmentPart.fill(
+      i,
+      part.segmentOffset,
+      part.segmentOffset + part.segmentCount,
+    );
   }
 
   return {
-    positions: file.f32('positions'),
-    normals: file.f32('normals'),
-    indices: file.u32('indices'),
+    points: file.f32('points'),
+    segments,
+    segmentPart,
     parts,
     partColors,
     partParams,
@@ -620,6 +695,7 @@ async function main(): Promise<void> {
         ),
       );
     renderer.complexOpacity = tier * tier * (3 - 2 * tier);
+    renderer.focusDistance = d;
 
     const viewProj = camera.computeViewProj(width / height);
     renderer.render(

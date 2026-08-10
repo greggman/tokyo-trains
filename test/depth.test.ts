@@ -70,14 +70,30 @@ describe(
         parseStn<TimetableManifest>(await load(TIMETABLES)),
       );
       const complex = parseStn<{
-        parts: Array<{subArea: string; category: string; maxY: number}>;
+        parts: Array<{
+          subArea: string;
+          category: string;
+          segmentOffset: number;
+          segmentCount: number;
+        }>;
       }>(await load(COMPLEX));
 
-      const platform = new Map(
-        complex.manifest.parts
-          .filter(p => p.category === 'platform')
-          .map(p => [p.subArea, p.maxY]),
-      );
+      // The distinct heights a sub-area's platform outlines are drawn at, rather
+      // than the part's bounds. A sub-area can legitimately span levels — Odakyu
+      // Shinjuku has a surface platform and one 5.5 m down — so min or max would
+      // fail a train standing correctly at the other one.
+      const points = complex.f32('points');
+      const segments = complex.u32('segments');
+      const platform = new Map<string, number[]>();
+      for (const part of complex.manifest.parts) {
+        if (part.category !== 'platform') continue;
+        const levels = platform.get(part.subArea) ?? [];
+        for (let i = 0; i < part.segmentCount; i++) {
+          const y = points[segments[part.segmentOffset + i]! * 3 + 1]!;
+          if (!levels.some(v => Math.abs(v - y) < 0.5)) levels.push(y);
+        }
+        platform.set(part.subArea, levels);
+      }
 
       const cases: Array<[string, string, string, number]> = [
         // line label, station, complex sub-area, tolerance in metres
@@ -101,12 +117,12 @@ describe(
         assert.ok(stop, `${label} does not call at ${station}`);
 
         network.sampleAt(index, stop.arc, out);
-        const expected = platform.get(subArea);
-        assert.ok(expected !== undefined, `no platform for ${subArea}`);
+        const levels = platform.get(subArea);
+        assert.ok(levels !== undefined, `no platform for ${subArea}`);
         assert.ok(
-          Math.abs(out.y - expected) <= tolerance,
-          `${label} at ${station}: train ${out.y.toFixed(1)} m vs platform ` +
-            `${expected.toFixed(1)} m`,
+          levels.some(y => Math.abs(out.y - y) <= tolerance),
+          `${label} at ${station}: train ${out.y.toFixed(1)} m vs platforms ` +
+            `[${levels.map(y => y.toFixed(1)).join(', ')}]`,
         );
       }
     });

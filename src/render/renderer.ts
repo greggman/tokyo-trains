@@ -13,24 +13,45 @@ import trainsWgsl from './shaders/trains.wgsl';
 import xrayWgsl from './shaders/xray.wgsl';
 import stationsWgsl from './shaders/stations.wgsl';
 import carsWgsl from './shaders/cars.wgsl';
-import compositeWgsl from './shaders/composite.wgsl';
-
-/** Matches the Camera struct: mat4 + vec2 + f32 + pad + vec3 eye + pad. */
-const CAMERA_BYTES = 16 * 4 + 4 * 4 + 4 * 4;
 
 /**
- * Depth state for the translucent passes.
+ * Matches the Camera struct: mat4 + vec2 + 2 f32 + vec3 eye + time + focus.
  *
- * The main render pass carries a depth attachment because carriages are solid,
- * and WebGPU requires every pipeline used in a pass to match its attachment
- * state — a pipeline without a depth-stencil state is rejected outright, which
- * showed up as a completely blank map. These passes neither test nor write:
- * their ordering is the draw order, deliberately.
+ * Shaders that do not need the tail fields declare a shorter struct; a uniform
+ * buffer larger than the struct bound to it is legal, so only xray.wgsl has to
+ * know about focusDistance.
+ */
+const CAMERA_BYTES = 16 * 4 + 4 * 4 + 4 * 4 + 4 * 4;
+
+/**
+ * Depth state for the map symbols — station markers and train dots.
+ *
+ * They neither test nor write: a marker exists to be seen, and losing one inside
+ * the structure it is marking would defeat the point. Everything that is an
+ * object in the scene rather than a symbol over it uses XRAY_DEPTH instead.
+ *
+ * Note that a depth-stencil state is required even to ignore depth. WebGPU
+ * rejects a pipeline whose attachment state does not match the pass's, and a
+ * pipeline that simply omitted this rendered nothing at all.
  */
 const TRANSLUCENT_DEPTH: GPUDepthStencilState = {
   format: 'depth24plus',
   depthWriteEnabled: false,
   depthCompare: 'always',
+};
+
+/**
+ * Depth state for the x-ray.
+ *
+ * Tested but not written: structure is occluded by any carriage already in the
+ * depth buffer — which is the whole fix for "trains are always in front" — while
+ * still not occluding *itself*, so an additive edge drawing stays commutative and
+ * needs no sorting.
+ */
+const XRAY_DEPTH: GPUDepthStencilState = {
+  format: 'depth24plus',
+  depthWriteEnabled: false,
+  depthCompare: 'less-equal',
 };
 
 /** Matches Part in xray.wgsl: vec4 colour + vec4 params. */
@@ -42,20 +63,23 @@ const STYLE_BYTES = 8 * 4;
 export interface ComplexPart {
   subArea: string;
   category: string;
-  indexOffset: number;
-  indexCount: number;
+  segmentOffset: number;
+  segmentCount: number;
   minY: number;
   maxY: number;
 }
 
 export interface ComplexGeometry {
-  positions: F32;
-  normals: F32;
-  indices: U32;
+  /** Interleaved ENU x,y,z. */
+  points: F32;
+  /** Index of the first point of each segment; the second is always +1. */
+  segments: U32;
+  /** Part index per segment. */
+  segmentPart: U32;
   parts: ComplexPart[];
-  /** Per part: linear rgb + unused alpha slot. */
+  /** Per part: linear rgb + alpha. */
   partColors: F32;
-  /** Per part: baseAlpha, fresnelPower, fresnelAmount, emphasis. */
+  /** Per part: width in pixels, brightness, depth-cue strength, unused. */
   partParams: F32;
 }
 
@@ -91,6 +115,15 @@ export class Renderer {
   /** Seconds since load, for time-varying effects like the legend pulse. */
   time = 0;
 
+  /**
+   * Roughly how far the camera is from what it is looking at, in metres.
+   *
+   * The x-ray's depth cue is measured against this rather than a fixed distance.
+   * A constant reference is wrong at both ends: standing on a platform it fades
+   * nothing, and looking at the whole complex it fades everything.
+   */
+  focusDistance = 1000;
+
   private stationPipeline?: GPURenderPipeline;
   private stationBind?: GPUBindGroup;
   private stationCount = 0;
@@ -110,22 +143,10 @@ export class Renderer {
 
   private xrayPipeline?: GPURenderPipeline;
   private xrayBind?: GPUBindGroup;
-  private xrayPosition?: GPUBuffer;
-  private xrayNormal?: GPUBuffer;
-  private xrayIndex?: GPUBuffer;
   private xrayParts?: GPUBuffer;
   private xrayPartData?: F32;
+  private xraySegmentCount = 0;
   private complexParts: ComplexPart[] = [];
-
-  private compositePipeline?: GPURenderPipeline;
-  // Explicitly `| undefined` rather than optional: exactOptionalPropertyTypes
-  // forbids assigning undefined to an optional property, and this is cleared
-  // whenever the render targets are resized.
-  private compositeBind: GPUBindGroup | undefined;
-  private accumTexture?: GPUTexture;
-  private revealTexture?: GPUTexture;
-  private targetWidth = 0;
-  private targetHeight = 0;
 
   /** 0 hides the complex entirely, 1 shows it fully. Driven by camera distance. */
   complexOpacity = 0;
@@ -196,7 +217,9 @@ export class Renderer {
         ],
       },
       primitive: {topology: 'triangle-list'},
-      depthStencil: TRANSLUCENT_DEPTH,
+      // Track lines are in the scene, not on top of it: a carriage covers the
+      // rail it is standing on.
+      depthStencil: XRAY_DEPTH,
     });
 
     const styleCount = this.max1(geometry.styleWidths.length);
@@ -377,54 +400,29 @@ export class Renderer {
 
     this.xrayPipeline = this.device.createRenderPipeline({
       layout: 'auto',
-      vertex: {
-        module,
-        entryPoint: 'vs',
-        buffers: [
-          {
-            arrayStride: 12,
-            attributes: [{shaderLocation: 0, offset: 0, format: 'float32x3'}],
-          },
-          {
-            arrayStride: 12,
-            attributes: [{shaderLocation: 1, offset: 0, format: 'float32x3'}],
-          },
-        ],
-      },
+      vertex: {module, entryPoint: 'vs'},
       fragment: {
         module,
         entryPoint: 'fs',
         targets: [
           {
-            // accum: additive, so every fragment contributes regardless of order.
-            format: 'rgba16float',
+            format: this.format,
+            // Additive. Overlapping edges accumulate into a glow rather than
+            // fighting over who is in front, which is what makes this pass
+            // order-independent without any accumulation targets.
             blend: {
               color: {srcFactor: 'one', dstFactor: 'one'},
               alpha: {srcFactor: 'one', dstFactor: 'one'},
             },
           },
-          {
-            // revealage: multiplicative product of (1 - alpha).
-            format: 'r16float',
-            blend: {
-              color: {srcFactor: 'zero', dstFactor: 'one-minus-src'},
-              alpha: {srcFactor: 'zero', dstFactor: 'one-minus-src'},
-            },
-          },
         ],
       },
-      // No culling: an x-ray wants both faces of every shell.
-      primitive: {topology: 'triangle-list', cullMode: 'none'},
+      primitive: {topology: 'triangle-list'},
+      depthStencil: XRAY_DEPTH,
     });
 
     this.complexParts = geometry.parts;
-    this.xrayPosition = this.vertexBuffer(geometry.positions);
-    this.xrayNormal = this.vertexBuffer(geometry.normals);
-    this.xrayIndex = this.device.createBuffer({
-      size: geometry.indices.byteLength,
-      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-    });
-    this.device.queue.writeBuffer(this.xrayIndex, 0, geometry.indices);
+    this.xraySegmentCount = geometry.segments.length;
 
     const count = Math.max(geometry.parts.length, 1);
     this.xrayPartData = new Float32Array((PART_BYTES / 4) * count);
@@ -440,31 +438,14 @@ export class Renderer {
       layout: this.xrayPipeline.getBindGroupLayout(0),
       entries: [
         {binding: 0, resource: {buffer: this.cameraBuffer}},
-        {binding: 1, resource: {buffer: this.xrayParts}},
+        {binding: 1, resource: {buffer: this.storage(geometry.points)}},
+        {binding: 2, resource: {buffer: this.storage(geometry.segments)}},
+        {
+          binding: 3,
+          resource: {buffer: this.storage(geometry.segmentPart)},
+        },
+        {binding: 4, resource: {buffer: this.xrayParts}},
       ],
-    });
-
-    const compositeModule = this.device.createShaderModule({
-      code: compositeWgsl,
-    });
-    this.compositePipeline = this.device.createRenderPipeline({
-      layout: 'auto',
-      vertex: {module: compositeModule, entryPoint: 'vs'},
-      fragment: {
-        module: compositeModule,
-        entryPoint: 'fs',
-        targets: [
-          {
-            format: this.format,
-            blend: {
-              color: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'},
-              alpha: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'},
-            },
-          },
-        ],
-      },
-      primitive: {topology: 'triangle-list'},
-      depthStencil: TRANSLUCENT_DEPTH,
     });
   }
 
@@ -477,43 +458,13 @@ export class Renderer {
       data[i * 8] = colors[i * 4] ?? 1;
       data[i * 8 + 1] = colors[i * 4 + 1] ?? 1;
       data[i * 8 + 2] = colors[i * 4 + 2] ?? 1;
-      data[i * 8 + 3] = 1;
-      data[i * 8 + 4] = params[i * 4] ?? 0.2;
-      data[i * 8 + 5] = params[i * 4 + 1] ?? 2;
-      data[i * 8 + 6] = params[i * 4 + 2] ?? 0.8;
-      data[i * 8 + 7] = params[i * 4 + 3] ?? 1;
+      data[i * 8 + 3] = colors[i * 4 + 3] ?? 1;
+      data[i * 8 + 4] = params[i * 4] ?? 1.2;
+      data[i * 8 + 5] = params[i * 4 + 1] ?? 1;
+      data[i * 8 + 6] = params[i * 4 + 2] ?? 1;
+      data[i * 8 + 7] = params[i * 4 + 3] ?? 0;
     }
     if (this.xrayParts) this.device.queue.writeBuffer(this.xrayParts, 0, data);
-  }
-
-  private vertexBuffer(data: F32): GPUBuffer {
-    const buffer = this.device.createBuffer({
-      size: Math.max(data.byteLength, 4),
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
-    this.device.queue.writeBuffer(buffer, 0, data);
-    return buffer;
-  }
-
-  private ensureTargets(width: number, height: number): void {
-    if (this.targetWidth === width && this.targetHeight === height) return;
-    this.accumTexture?.destroy();
-    this.revealTexture?.destroy();
-    this.accumTexture = this.device.createTexture({
-      size: {width, height},
-      format: 'rgba16float',
-      usage:
-        GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-    });
-    this.revealTexture = this.device.createTexture({
-      size: {width, height},
-      format: 'r16float',
-      usage:
-        GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-    });
-    this.targetWidth = width;
-    this.targetHeight = height;
-    this.compositeBind = undefined;
   }
 
   private ensureDepth(width: number, height: number): GPUTexture {
@@ -550,52 +501,19 @@ export class Renderer {
       this.cameraData[22] = eye[2]!;
     }
     this.cameraData[23] = this.time;
+    this.cameraData[24] = this.focusDistance;
     this.device.queue.writeBuffer(this.cameraBuffer, 0, this.cameraData);
 
     const drawComplex =
       this.complexOpacity > 0.001 &&
       this.xrayPipeline !== undefined &&
-      this.complexParts.length > 0;
+      this.xraySegmentCount > 0;
 
     const encoder = this.device.createCommandEncoder();
 
-    if (drawComplex) {
-      this.ensureTargets(width, height);
-      const oit = encoder.beginRenderPass({
-        colorAttachments: [
-          {
-            view: this.accumTexture!.createView(),
-            clearValue: {r: 0, g: 0, b: 0, a: 0},
-            loadOp: 'clear',
-            storeOp: 'store',
-          },
-          {
-            // Cleared to 1: "nothing here yet", multiplied down by each fragment.
-            view: this.revealTexture!.createView(),
-            clearValue: {r: 1, g: 1, b: 1, a: 1},
-            loadOp: 'clear',
-            storeOp: 'store',
-          },
-        ],
-      });
-      oit.setPipeline(this.xrayPipeline!);
-      oit.setBindGroup(0, this.xrayBind!);
-      oit.setVertexBuffer(0, this.xrayPosition!);
-      oit.setVertexBuffer(1, this.xrayNormal!);
-      oit.setIndexBuffer(this.xrayIndex!, 'uint32');
-      for (let i = 0; i < this.complexParts.length; i++) {
-        const part = this.complexParts[i]!;
-        if (part.indexCount === 0) continue;
-        // firstInstance carries the part index: WebGPU has no push constants, and
-        // this is cheaper than a bind group per part.
-        oit.drawIndexed(part.indexCount, 1, part.indexOffset, 0, i);
-      }
-      oit.end();
-    }
-
-    // Carriages are the only solid geometry, so they are the only thing that
-    // needs a depth buffer. It is attached to the whole pass and simply ignored
-    // by the translucent pipelines, which do not declare a depth-stencil state.
+    // One pass, one depth buffer, drawn back-to-front by *category* rather than
+    // by primitive — which is what finally gets trains and structure sorting
+    // against each other instead of trains always winning.
     const depth = this.ensureDepth(width, height);
     const pass = encoder.beginRenderPass({
       colorAttachments: [
@@ -614,31 +532,30 @@ export class Renderer {
       },
     });
 
+    // Carriages first. They are the only opaque geometry in the scene, so laying
+    // them into the depth buffer up front is what lets every additive pass after
+    // them be occluded correctly — a platform edge in front of a train draws over
+    // it, a corridor behind one does not.
+    if (this.carCount > 0 && this.carPipeline && this.carBind) {
+      pass.setPipeline(this.carPipeline);
+      pass.setBindGroup(0, this.carBind);
+      pass.draw(36, this.carCount);
+    }
+
     if (this.segmentCount > 0) {
       pass.setPipeline(this.linePipeline);
       pass.setBindGroup(0, this.lineBind);
       pass.draw(6, this.segmentCount);
     }
 
-    // Composite the x-ray over the map before trains, so a train at platform
-    // level still reads through the structure above it.
-    if (drawComplex && this.compositePipeline) {
-      if (!this.compositeBind) {
-        this.compositeBind = this.device.createBindGroup({
-          layout: this.compositePipeline.getBindGroupLayout(0),
-          entries: [
-            {binding: 0, resource: this.accumTexture!.createView()},
-            {binding: 1, resource: this.revealTexture!.createView()},
-          ],
-        });
-      }
-      pass.setPipeline(this.compositePipeline);
-      pass.setBindGroup(0, this.compositeBind);
-      pass.draw(3);
+    if (drawComplex) {
+      pass.setPipeline(this.xrayPipeline!);
+      pass.setBindGroup(0, this.xrayBind!);
+      pass.draw(6, this.xraySegmentCount);
     }
 
-    // Stations after the x-ray so a hub marker is never lost inside structure,
-    // but before trains so a train at a platform reads as being *at* it.
+    // Stations and train dots are map symbols, not objects in the scene: they
+    // deliberately ignore depth so a marker is never swallowed by structure.
     if (this.stationCount > 0 && this.stationPipeline && this.stationBind) {
       pass.setPipeline(this.stationPipeline);
       pass.setBindGroup(0, this.stationBind);
@@ -649,12 +566,6 @@ export class Renderer {
       pass.setPipeline(this.trainPipeline);
       pass.setBindGroup(0, this.trainBind);
       pass.draw(6, this.trainCount);
-    }
-
-    if (this.carCount > 0 && this.carPipeline && this.carBind) {
-      pass.setPipeline(this.carPipeline);
-      pass.setBindGroup(0, this.carBind);
-      pass.draw(36, this.carCount);
     }
 
     pass.end();

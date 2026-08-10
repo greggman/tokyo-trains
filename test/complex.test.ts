@@ -19,8 +19,8 @@ const ASSET = join(ROOT, 'assets', 'complex-shinjuku.stn');
 interface Part {
   subArea: string;
   category: string;
-  indexOffset: number;
-  indexCount: number;
+  segmentOffset: number;
+  segmentCount: number;
   minY: number;
   maxY: number;
 }
@@ -127,11 +127,11 @@ describe(
 
     test('the concourse carries the bulk of the structure', async () => {
       const {manifest} = await load();
-      const triangles = (pred: (p: Part) => boolean) =>
-        manifest.parts.filter(pred).reduce((n, p) => n + p.indexCount / 3, 0);
+      const drawn = (pred: (p: Part) => boolean) =>
+        manifest.parts.filter(pred).reduce((n, p) => n + p.segmentCount, 0);
 
-      const concourse = triangles(p => p.subArea === 'concourse');
-      const total = triangles(() => true);
+      const concourse = drawn(p => p.subArea === 'concourse');
+      const total = drawn(() => true);
       // The connective tissue is what makes this one structure rather than ten
       // adjacent stations, and OSM maps it far more densely than the platforms.
       assert.ok(
@@ -140,27 +140,57 @@ describe(
       );
     });
 
-    test('indices stay inside the vertex buffer', async () => {
+    test('every segment addresses a real pair of points', async () => {
       const file = await load();
-      const positions = file.f32('positions');
-      const indices = file.u32('indices');
-      const vertexCount = positions.length / 3;
+      const points = file.f32('points');
+      const segments = file.u32('segments');
+      const vertexCount = points.length / 3;
       assert.ok(vertexCount > 1000);
+
+      // The shader reads base and base + 1, so the last point can never be the
+      // start of a segment.
       let max = 0;
-      for (let i = 0; i < indices.length; i++) {
-        if (indices[i]! > max) max = indices[i]!;
+      for (let i = 0; i < segments.length; i++) {
+        if (segments[i]! > max) max = segments[i]!;
       }
       assert.ok(
-        max < vertexCount,
-        `index ${max} exceeds ${vertexCount} vertices`,
+        max + 1 < vertexCount,
+        `segment start ${max} has no partner in ${vertexCount} vertices`,
       );
 
+      // Parts have to tile the segment buffer exactly: the renderer draws all of
+      // them in one instanced call and looks the part up per segment, so a gap
+      // would silently style some segments as part zero.
+      let next = 0;
       for (const part of file.manifest.parts) {
-        assert.ok(
-          part.indexOffset + part.indexCount <= indices.length,
-          `part ${part.subArea}|${part.category} runs past the index buffer`,
+        assert.equal(
+          part.segmentOffset,
+          next,
+          `part ${part.subArea}|${part.category} does not start where the ` +
+            'previous one ended',
         );
+        next += part.segmentCount;
       }
+      assert.equal(next, segments.length, 'parts do not cover every segment');
+    });
+
+    test('no segment is degenerate', async () => {
+      const file = await load();
+      const points = file.f32('points');
+      const segments = file.u32('segments');
+      // A zero-length segment has no direction to expand perpendicular to, so it
+      // renders as a stray blob wherever the fallback direction points.
+      let degenerate = 0;
+      for (const base of segments) {
+        const a = base * 3;
+        const b = a + 3;
+        const d =
+          Math.abs(points[b]! - points[a]!) +
+          Math.abs(points[b + 1]! - points[a + 1]!) +
+          Math.abs(points[b + 2]! - points[a + 2]!);
+        if (d < 1e-6) degenerate++;
+      }
+      assert.equal(degenerate, 0, `${degenerate} zero-length segments`);
     });
   },
 );

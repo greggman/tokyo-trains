@@ -18,7 +18,7 @@ src/
     webgl2/               # reduced-scope fallback
   render/
     renderer.ts           # pass orchestration
-    passes/               # opaque, oit-accum, lines, composite, id-buffer, overlay
+    shaders/              # lines, xray, cars, trains, stations
     shaders/              # .wgsl + .glsl, inlined at build time by an esbuild plugin
     materials.ts
     lines.ts              # instanced screen-space-thickness line expansion
@@ -238,51 +238,79 @@ it so the view does not jump when it flips.
 
 ### 3.1 Pass sequence
 
-1. **Depth prepass (opaque only)** — terrain, ground plane, and any "focused" object. Gives us a
-   depth bound for everything after.
-2. **OIT accumulation** — all structural shells. Weighted-blended OIT (McGuire/Bavoil): two
-   attachments, `accum: rgba16float` (premultiplied colour × weight) and `revealage: r16float`
-   (product of `1-α`). Depth test against the prepass, **depth write off**, blend
-   `ONE, ONE` for accum and `ZERO, ONE_MINUS_SRC_ALPHA` for revealage. No sorting, single pass.
-3. **Line pass** — crease and boundary edges, extracted offline, drawn additively into the same
-   accum target. Instanced quads expanded to screen-space thickness in the vertex shader (no
-   geometry shaders anywhere). **This is what makes the image legible** — surfaces alone read as
-   fog, edges read as architecture.
-4. **Trains** — near-opaque, emissive, depth-tested against the prepass but drawn into accum so
-   they glow through structure.
-5. **Composite** — resolve `accum / revealage`, apply depth fog, level-dim, tone map, vignette.
-6. **Overlay** — SDF labels, screen-space UI hooks.
-7. **ID buffer** (on demand, not every frame) — `r32uint` render of node IDs for picking.
+One pass, one depth buffer. The plan called for a depth prepass, weighted-blended OIT into
+`rgba16float` + `r16float`, and a resolve; that was built, shipped, and then removed. See §3.2 for
+why. What replaced it:
 
-MSAA 4× where available; lines benefit more than surfaces.
+1. **Carriages** — the only opaque geometry in the scene. Instanced cubes, depth test *and* depth
+   write. Drawn **first**, so everything after them can be occluded by them.
+2. **Network lines** — instanced screen-space-width quads at real track height. Depth tested,
+   depth write off: a carriage covers the rail it is standing on.
+3. **Complex x-ray** — the same kind of quads, over the station's edge geometry, additively
+   blended. Depth tested, depth write off.
+4. **Station markers and train dots** — map *symbols* rather than objects in the scene, so they
+   deliberately ignore depth. A marker that vanished inside the structure it marks would defeat
+   its own purpose.
 
-### 3.2 The x-ray material
+Note that a pipeline must declare a depth-stencil state even in order to *ignore* depth. WebGPU
+rejects a pipeline whose attachment state does not match the pass's, and the first version of this
+that omitted it on the translucent pipelines rendered nothing at all — a completely blank map with
+no failed draw call anywhere, only a validation message.
 
-```
-alpha = baseAlpha * mix(1.0, pow(1.0 - abs(dot(N, V)), fresnelPower), fresnelAmount)
-```
+No geometry shaders anywhere; WebGPU has none, and neither does WebGL2.
 
-Grazing surfaces light up, face-on surfaces nearly vanish. That single term is 80% of the
-x-ray look. Add:
+### 3.2 The x-ray material: edges, not shells
 
-- **Depth fog** toward the camera-far end so deep levels recede.
-- **Emphasis uniforms, on two independent axes** — the selected thing keeps full alpha, the rest
-  drop to ~0.25. The two axes are **sub-area** (show me only Odakyu, or only Subnade) and
-  **elevation band** (show me everything between −12 m and −8 m across the whole complex).
-  Because level indices are not comparable across operators (§2.1 of PLAN.md), the band axis is
-  defined in **metres**, not level numbers. At Shinjuku's density this is the primary
-  readability tool and arguably the primary *navigation* tool.
-- **Per-operator tint plus per-category value** — hue identifies the operator (JR, Odakyu, Keio,
-  Metro, Toei, Seibu, or "shared/mall" for the passages); lightness identifies the category
-  (platform / concourse / passage / tunnel / shaft). This way the eye can answer "whose is
-  this?" and "what is this?" independently. Trains break the palette deliberately.
+The complex is drawn as **lines**, and there are no surfaces in it at all.
+
+The original design was translucent shells with a fresnel rim — grazing surfaces light up, face-on
+surfaces nearly vanish — which is the standard way to get an x-ray look and does work on a single
+object. It does not work on Shinjuku. There are 1659 `indoor=wall` ways stacked over eight levels;
+blending that many planes averages them into a fog with no boundaries anywhere, and the passages —
+the thing a station complex actually *is* — disappear into it completely. The fix is not a better
+weighting function. Surfaces have no boundaries to begin with; edges are nothing but boundary.
+
+So the extruder emits, per feature:
+
+| Category | Drawn as |
+| --- | --- |
+| `wall` | its line at floor and at ceiling, tied by verticals every 6 m |
+| `platform` | floor outline plus a repeat at 1.1 m, so its edge reads at a glance |
+| `floor` | floor outline |
+| `footway`, `steps`, `rail` | the source line, at its floor |
+
+Two rails and a ladder is enough for the eye to complete a wall without one being there, and the
+gaps are exactly what lets you see the level below.
+
+Three things fall out of this that are worth stating plainly, because they were the actual problems:
+
+- **Sorting is fixed.** Additive lines commute, so there is nothing to sort and no accumulation
+  targets — but more importantly, these lines *test depth*, so a carriage drawn before them
+  occludes them. The old x-ray was resolved as a full-screen quad after the carriages and
+  therefore had no way to be behind anything: trains were always in front, unconditionally.
+- **Circulation is the subject.** Passages, stairs and entrances are drawn wide, bright and opaque;
+  walls and floors are thin and faint. Weighting them equally is what buried the corridors before —
+  1742 wall ways against 783 footways is not a fair fight.
+- **The depth cue is measured against camera-to-subject distance**, not a fixed number of metres. A
+  constant reference is wrong at both ends: standing on a platform it fades nothing, and looking at
+  the whole complex it fades everything.
+
+Emphasis by **sub-area** and by **elevation band in metres** (level indices are not comparable
+across operators — PLAN.md §2.1) is still the intended primary readability tool and is not built
+yet.
 
 ### 3.3 WebGL2 fallback deltas
 
-No compute; `rgba16float` MRT requires `EXT_color_buffer_float` (widely available); no
-`r32uint` picking without an extra pass (encode IDs into RGBA8 instead). Instancing is core in
-WebGL2, so lines and trains work unchanged. Everything else maps 1:1 because the RHI is
-WebGPU-shaped.
+Dropping OIT removed the hardest thing to port: there are no float render targets and no MRT left
+to need `EXT_color_buffer_float`. What remains is one pass, instanced draws, and additive blending,
+all of which are core WebGL2.
+
+The one real gap is **storage buffers**, which WebGL2 does not have. Every shader here reads its
+per-instance data from one — points, segments, styles, carriages. The port replaces them with
+instanced vertex attributes, which both APIs support natively.
+
+No compute (nothing needs it). No `r32uint` picking without an extra pass; encode IDs into RGBA8
+instead when picking is built.
 
 ---
 
