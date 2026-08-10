@@ -25,7 +25,10 @@ npm run assets     # build assets/*.stn from it (~1.6 MB)
 npm run dev        # http://localhost:8080
 ```
 
-Needs a WebGPU-capable browser; there is no WebGL2 fallback yet.
+Uses WebGPU where it is available and falls back to WebGL2 where it is not — no `navigator.gpu`,
+no adapter, or a device request that fails. Both backends draw the same scene; the fallback is
+chosen once at startup, because a canvas configured for one graphics API cannot be reconfigured
+for another.
 
 **Mouse:** drag to pan, shift-drag (or right-drag) to orbit, wheel to zoom toward the pointer.
 

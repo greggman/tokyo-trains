@@ -3,12 +3,14 @@
  */
 import {loadStn, type F32, type U32} from './assets/stn.ts';
 import type {BasemapManifest} from './assets/stn-format.ts';
-import {
+import {createRenderer} from './render/create.ts';
+import type {
+  Backend,
   Renderer,
-  type LineGeometry,
-  type ComplexGeometry,
-  type ComplexPart,
-} from './render/renderer.ts';
+  LineGeometry,
+  ComplexGeometry,
+  ComplexPart,
+} from './render/api.ts';
 import {OrbitCamera} from './scene/camera.ts';
 import {Controls} from './scene/controls.ts';
 import {
@@ -375,12 +377,13 @@ async function main(): Promise<void> {
   boot.textContent = 'Loading…';
 
   let renderer: Renderer;
+  let backend: Backend;
   try {
-    renderer = await Renderer.create(canvas);
+    ({renderer, backend} = await createRenderer(canvas));
   } catch (err) {
     fail(
-      `WebGPU could not start: ${err instanceof Error ? err.message : String(err)}\n\n` +
-        'The WebGL2 fallback is not implemented yet (PLAN.md §2.5).',
+      'Neither WebGPU nor WebGL2 could start: ' +
+        (err instanceof Error ? err.message : String(err)),
     );
   }
 
@@ -561,6 +564,7 @@ async function main(): Promise<void> {
     camera,
     renderer,
     clock,
+    backend,
   };
 
   boot.style.display = 'none';

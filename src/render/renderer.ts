@@ -1,13 +1,18 @@
 /**
- * WebGPU renderer for the network tier.
+ * The WebGPU renderer — the preferred backend, used whenever the browser can
+ * give us an adapter and a device.
  *
- * There is deliberately no RHI abstraction yet. PLAN.md §2.5 calls for one so a
- * WebGL2 backend can follow, but an abstraction written against a single
- * implementation is an abstraction guessed at — the seams here (pipeline
- * creation, per-frame uniform upload, one draw call per pass) are where it will
- * be extracted once the second backend actually exists and can argue back.
+ * renderer-gl.ts is the WebGL2 fallback and draws the same scene. Both implement
+ * `Renderer` from api.ts; see the comment there for why the seam is at "what is
+ * being drawn" rather than at the graphics API.
  */
 import type {F32, U32} from '../assets/stn.ts';
+import type {
+  ComplexGeometry,
+  ComplexPart,
+  LineGeometry,
+  Renderer as RendererApi,
+} from './api.ts';
 import linesWgsl from './shaders/lines.wgsl';
 import trainsWgsl from './shaders/trains.wgsl';
 import xrayWgsl from './shaders/xray.wgsl';
@@ -54,51 +59,23 @@ const XRAY_DEPTH: GPUDepthStencilState = {
   depthCompare: 'less-equal',
 };
 
+/**
+ * Multisample count for every pipeline and attachment.
+ *
+ * Not a nicety here. The entire image is one- and two-pixel lines — track,
+ * corridors, platform edges, wall ties — which is the worst case for aliasing:
+ * unfiltered they crawl and sparkle under any camera movement. The WebGL2
+ * backend gets this from `antialias: true` on the context; WebGPU has to be told.
+ */
+const SAMPLE_COUNT = 4;
+
 /** Matches Part in xray.wgsl: vec4 colour + vec4 params. */
 const PART_BYTES = 8 * 4;
 
 /** Matches Style in lines.wgsl: vec4 colour + vec4 params. */
 const STYLE_BYTES = 8 * 4;
 
-export interface ComplexPart {
-  subArea: string;
-  category: string;
-  segmentOffset: number;
-  segmentCount: number;
-  minY: number;
-  maxY: number;
-}
-
-export interface ComplexGeometry {
-  /** Interleaved ENU x,y,z. */
-  points: F32;
-  /** Index of the first point of each segment; the second is always +1. */
-  segments: U32;
-  /** Part index per segment. */
-  segmentPart: U32;
-  parts: ComplexPart[];
-  /** Per part: linear rgb + alpha. */
-  partColors: F32;
-  /** Per part: width in pixels, brightness, depth-cue strength, unused. */
-  partParams: F32;
-}
-
-export interface LineGeometry {
-  /** Interleaved ENU x,z. */
-  points: F32;
-  /** Track height per point, parallel to `points`. */
-  pointY: F32;
-  /** Index of the first point of each segment. */
-  segments: U32;
-  /** Style index per segment. */
-  segmentStyle: U32;
-  /** Per style: linear rgb + alpha. */
-  styleColors: F32;
-  /** Per style: width in pixels. */
-  styleWidths: F32;
-}
-
-export class Renderer {
+export class Renderer implements RendererApi {
   private readonly device: GPUDevice;
   private readonly context: GPUCanvasContext;
   private readonly format: GPUTextureFormat;
@@ -133,6 +110,7 @@ export class Renderer {
   private carBuffer?: GPUBuffer;
   private carCapacity = 0;
   private carCount = 0;
+  private colorTexture?: GPUTexture;
   private depthTexture?: GPUTexture;
 
   private trainPipeline!: GPURenderPipeline;
@@ -220,6 +198,7 @@ export class Renderer {
       // Track lines are in the scene, not on top of it: a carriage covers the
       // rail it is standing on.
       depthStencil: XRAY_DEPTH,
+      multisample: {count: SAMPLE_COUNT},
     });
 
     const styleCount = this.max1(geometry.styleWidths.length);
@@ -285,6 +264,7 @@ export class Renderer {
       },
       primitive: {topology: 'triangle-list'},
       depthStencil: TRANSLUCENT_DEPTH,
+      multisample: {count: SAMPLE_COUNT},
     });
 
     this.trainCapacity = Math.max(capacity, 1);
@@ -323,6 +303,7 @@ export class Renderer {
       },
       primitive: {topology: 'triangle-list'},
       depthStencil: TRANSLUCENT_DEPTH,
+      multisample: {count: SAMPLE_COUNT},
     });
     this.stationCount = data.length / 4;
     this.stationBind = this.device.createBindGroup({
@@ -352,6 +333,7 @@ export class Renderer {
         depthWriteEnabled: true,
         depthCompare: 'less',
       },
+      multisample: {count: SAMPLE_COUNT},
     });
 
     this.carCapacity = Math.max(capacity, 1);
@@ -419,6 +401,7 @@ export class Renderer {
       },
       primitive: {topology: 'triangle-list'},
       depthStencil: XRAY_DEPTH,
+      multisample: {count: SAMPLE_COUNT},
     });
 
     this.complexParts = geometry.parts;
@@ -467,20 +450,38 @@ export class Renderer {
     if (this.xrayParts) this.device.queue.writeBuffer(this.xrayParts, 0, data);
   }
 
-  private ensureDepth(width: number, height: number): GPUTexture {
+  /**
+   * The multisampled colour and depth targets, rebuilt on resize.
+   *
+   * With MSAA the swapchain texture is no longer drawn into directly; it becomes
+   * the resolve target, and every pass writes to `colorTexture` instead.
+   */
+  private ensureTargets(
+    width: number,
+    height: number,
+  ): {color: GPUTexture; depth: GPUTexture} {
     if (
+      !this.colorTexture ||
       !this.depthTexture ||
-      this.depthTexture.width !== width ||
-      this.depthTexture.height !== height
+      this.colorTexture.width !== width ||
+      this.colorTexture.height !== height
     ) {
+      this.colorTexture?.destroy();
       this.depthTexture?.destroy();
+      this.colorTexture = this.device.createTexture({
+        size: {width, height},
+        format: this.format,
+        sampleCount: SAMPLE_COUNT,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT,
+      });
       this.depthTexture = this.device.createTexture({
         size: {width, height},
         format: 'depth24plus',
+        sampleCount: SAMPLE_COUNT,
         usage: GPUTextureUsage.RENDER_ATTACHMENT,
       });
     }
-    return this.depthTexture;
+    return {color: this.colorTexture, depth: this.depthTexture};
   }
 
   render(
@@ -514,21 +515,24 @@ export class Renderer {
     // One pass, one depth buffer, drawn back-to-front by *category* rather than
     // by primitive — which is what finally gets trains and structure sorting
     // against each other instead of trains always winning.
-    const depth = this.ensureDepth(width, height);
+    const {color, depth} = this.ensureTargets(width, height);
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: this.context.getCurrentTexture().createView(),
+          view: color.createView(),
+          // The multisampled target is resolved into the swapchain and then has
+          // no further use, so it is discarded rather than stored.
+          resolveTarget: this.context.getCurrentTexture().createView(),
           clearValue: this.background,
           loadOp: 'clear',
-          storeOp: 'store',
+          storeOp: 'discard',
         },
       ],
       depthStencilAttachment: {
         view: depth.createView(),
         depthClearValue: 1,
         depthLoadOp: 'clear',
-        depthStoreOp: 'store',
+        depthStoreOp: 'discard',
       },
     });
 

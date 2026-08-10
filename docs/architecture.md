@@ -12,16 +12,15 @@ src/
     geo.ts                # WGS84 -> ENU, world origin, camera-relative helpers
     time.ts               # service-day clock, calendar selection, holidays
     events.ts             # tiny typed emitter
-  rhi/                    # render hardware interface
-    types.ts              # Device/Buffer/Texture/Pipeline/Pass descriptors (WebGPU-shaped)
-    webgpu/               # primary backend
-    webgl2/               # reduced-scope fallback
   render/
-    renderer.ts           # pass orchestration
-    shaders/              # lines, xray, cars, trains, stations
-    shaders/              # .wgsl + .glsl, inlined at build time by an esbuild plugin
-    materials.ts
-    lines.ts              # instanced screen-space-thickness line expansion
+    api.ts                # what the app asks of a renderer; the backend seam
+    create.ts             # WebGPU, falling back to WebGL2
+    renderer.ts           # WebGPU backend
+    renderer-gl.ts        # WebGL2 backend
+    gl.ts                 # WebGL2 plumbing: compile, instanced VAO, uniforms
+    gl-layout.ts          # instanced buffer layouts, checked against the GLSL by tests
+    shaders/              # .wgsl, inlined at build time by esbuild's text loader
+    shaders/gl/           # .glsl counterparts, one file per program
     text.ts               # SDF atlas + screen-space labels
   scene/
     complex.ts            # complex -> sub-areas -> elevation bands; the scene's organizing model

@@ -146,16 +146,28 @@ Two consequences worth planning for:
 - **The network view is buildable before any station modelling exists**, which reorders the
   milestones — see §5.
 
-### 2.5 WebGPU first, WebGL2 as a scoped fallback
+### 2.5 WebGPU first, WebGL2 as a fallback ✅
 
-WebGPU is the primary backend. A WebGL2 fallback can serve older mobile, shipping **reduced**:
-no compute, simpler OIT, lower instance counts.
+Both backends exist. WebGPU is used whenever the browser gives us an adapter and a device;
+WebGL2 takes over when it does not. The fallback is **not** reduced scope in the end: it draws
+the same scene, in the same order, with the same depth rules, and a pixel diff of the two puts
+0.06% of pixels more than 60/255 apart — thin-line anti-aliasing, nothing structural.
 
-**The RHI does not exist yet, on purpose.** M1 talks to WebGPU directly. An abstraction written
-against a single implementation is an abstraction guessed at; the seams are already where they
-need to be (pipeline creation, per-frame uniform upload, one draw per pass), and extraction
-happens when a second backend exists and can argue back. Do not let the abstraction hold WebGPU
-back — it should be shaped like WebGPU, with WebGL2 emulating it, never the reverse.
+**There is no RHI, and that turned out to be the right call.** The plan said to extract one once
+a second backend existed and could argue back. It argued back, and what it said was that the
+seam does not belong at the graphics API. Abstracting there means writing a WebGPU emulator on
+top of WebGL2 and reimplementing the same five shaders through it, and the two APIs disagree
+in precisely the places such a layer would have to paper over — WebGL2 has no storage buffers,
+so every shader that indexes one has to be *restructured*, not merely retargeted.
+
+So the seam is at **what is being drawn** (`src/render/api.ts`): setLines, setComplex,
+updateTrains, updateCars, render. One interface, two idiomatic implementations. The shaders had
+to be written twice regardless, because WGSL and GLSL are different languages, and an RHI would
+not have changed that.
+
+What keeps the two honest is tests rather than shared code: strides must equal the sum of their
+attribute sizes, every declared attribute must exist in its shader, and any tuning constant in a
+`.wgsl` must appear in the matching `.glsl` unless the divergence is declared with a reason.
 
 ### 2.6 Custom binary asset format, not glTF
 
