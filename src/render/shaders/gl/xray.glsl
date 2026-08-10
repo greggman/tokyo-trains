@@ -62,7 +62,7 @@ void main() {
   float dist = length(mid - uEye);
   float cue = mix(
     1.0,
-    clamp(uFocusDistance * 1.6 / max(dist, 1.0), 0.22, 1.0),
+    clamp(uFocusDistance * 1.6 / max(dist, 1.0), 0.45, 1.0),
     aParams.z
   );
 

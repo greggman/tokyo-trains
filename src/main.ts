@@ -115,17 +115,17 @@ const XRAY_STYLE: Record<
 > = {
   // Circulation: the subject.
   footway: {
-    color: [0.3, 0.95, 0.78],
-    alpha: 0.85,
-    width: 1.7,
+    color: [0.34, 0.95, 0.8],
+    alpha: 0.9,
+    width: 1.5,
     brightness: 1,
-    depthCue: 0.25,
+    depthCue: 0.2,
   },
   steps: {
-    color: [0.78, 0.6, 1.0],
+    color: [0.8, 0.62, 1.0],
     alpha: 1,
-    width: 2.4,
-    brightness: 1.35,
+    width: 1.8,
+    brightness: 1.3,
     depthCue: 0,
   },
   entrance: {
@@ -137,33 +137,39 @@ const XRAY_STYLE: Record<
   },
   // Platforms: where circulation meets the trains.
   platform: {
-    color: [1.0, 0.72, 0.22],
-    alpha: 0.95,
-    width: 2,
-    brightness: 1.15,
-    depthCue: 0.2,
+    color: [1.0, 0.74, 0.28],
+    alpha: 1,
+    width: 1.8,
+    brightness: 1.2,
+    depthCue: 0.15,
   },
-  // Enclosure: the vessel, not the subject.
+  // Enclosure: the vessel, not the subject — but it still has to be legible.
+  //
+  // These were tuned down until whole levels were effectively invisible: a wall
+  // at 0.42 alpha, 0.85 brightness and full depth-cue faded to nothing a few
+  // hundred metres out, which is most of the complex from any useful viewpoint.
+  // Being quieter than the corridors is the point; being unreadable is not, so
+  // the depth cue no longer runs all the way to 0.22 either.
   wall: {
-    color: [0.32, 0.55, 0.85],
-    alpha: 0.42,
+    color: [0.42, 0.66, 0.95],
+    alpha: 0.72,
     width: 1,
-    brightness: 0.85,
-    depthCue: 1,
+    brightness: 1.05,
+    depthCue: 0.55,
   },
   floor: {
-    color: [0.2, 0.4, 0.66],
-    alpha: 0.26,
+    color: [0.3, 0.52, 0.8],
+    alpha: 0.5,
     width: 1,
-    brightness: 0.7,
-    depthCue: 1,
+    brightness: 0.95,
+    depthCue: 0.7,
   },
   rail: {
-    color: [0.9, 0.4, 0.45],
-    alpha: 0.45,
+    color: [0.95, 0.45, 0.5],
+    alpha: 0.6,
     width: 1.2,
-    brightness: 0.9,
-    depthCue: 0.6,
+    brightness: 1,
+    depthCue: 0.5,
   },
 };
 

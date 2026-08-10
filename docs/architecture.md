@@ -331,9 +331,28 @@ So the extruder emits, per feature:
 | Category | Drawn as |
 | --- | --- |
 | `wall` | its line at floor and at ceiling, tied by verticals every 6 m |
-| `platform` | floor outline plus a repeat at 1.1 m, so its edge reads at a glance |
-| `floor` | floor outline |
-| `footway`, `steps`, `rail` | the source line, at its floor |
+| `platform` | a **prism** — outline at floor and at 1.1 m, tied at every corner |
+| `footway` | a **ribbon** — both edges 1.8 m out, tied across every 7 m |
+| `steps` | a ribbon 1.5 m wide, tied every 1.4 m so the ties read as treads |
+| `floor` | outline on its floor |
+| `rail` | the source line, which is what it is on the ground too |
+
+Corridors and platforms carry width and height because in life they have them, and at Shinjuku that
+is most of the information: a centreline says where you can walk but not whether this is a service
+passage or the main east–west concourse.
+
+**Only enclosed paths count as circulation.** `level` is not evidence of anything — every surface
+feature in OSM defaults to level 0 — so accepting it dragged in 108 sidewalks, 63 pedestrian
+crossings and 60 unroofed paths, including the painted crossing outside the east exit, which is
+famous and is a piece of road. Being indoors, in a tunnel or under cover is evidence; being at
+ground level is not. Steps are the exception and are kept regardless, because the stairs from
+pavement to subway entrance are usually tagged as neither and dropping them would sever every
+entrance from its concourse.
+
+**Circulation is classified before rooms.** A way with `highway=footway` is a path, and `indoor=yes`
+on it says the path is inside — not that it is a room. Testing `indoor` first put the 77 indoor
+footways at Shinjuku, the largest circulation group there and the main concourses among them, into
+the `floor` category, where they drew as faint outlines instead of passages.
 
 Two rails and a ladder is enough for the eye to complete a wall without one being there, and the
 gaps are exactly what lets you see the level below.

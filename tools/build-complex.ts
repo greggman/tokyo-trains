@@ -13,6 +13,7 @@ import {geoToEnu} from '../src/core/geo.ts';
 import {writeStn, type PendingChunk} from './lib/stn-write.ts';
 import {ensureDir, ASSETS, RAW_OSM, CURATED} from './lib/paths.ts';
 import {log, bytes} from './lib/http.ts';
+import {classify, type Category} from './lib/complex-classify.ts';
 
 interface OsmNode {
   type: 'node';
@@ -34,15 +35,6 @@ interface OsmRelation {
   tags?: Record<string, string>;
 }
 type OsmElement = OsmNode | OsmWay | OsmRelation;
-
-type Category =
-  | 'wall'
-  | 'floor'
-  | 'platform'
-  | 'footway'
-  | 'steps'
-  | 'rail'
-  | 'entrance';
 
 interface SubAreaSpec {
   id: string;
@@ -102,8 +94,29 @@ const MAX_LEVEL = 3;
 /** Spacing of the vertical ties that make a wall read as a plane. */
 const WALL_TIE_SPACING_M = 6;
 
-/** A second outline above a platform, so its edge reads at a glance. */
+/** Height of the platform slab, drawn as a prism so it reads as a solid. */
 const PLATFORM_EDGE_LIFT_M = 1.1;
+
+/** `footway=*` values that describe a street rather than a building. */
+
+/**
+ * Half-width in metres of the categories that are lines in OSM but volumes in
+ * life. A corridor drawn as its centreline says where you can walk but not how
+ * much room there is, and at Shinjuku that is most of the information — the
+ * difference between a service passage and the main east-west concourse.
+ */
+const HALF_WIDTH: Partial<Record<Category, number>> = {
+  footway: 1.8,
+  steps: 1.5,
+};
+
+/** Cross-tie spacing along a ribbon, per category. */
+const TIE_SPACING_M: Partial<Record<Category, number>> = {
+  // Often enough to read as a floor, rarely enough not to become hatching.
+  footway: 7,
+  // Close enough to read as treads, which is what they are.
+  steps: 1.4,
+};
 
 function parseLevels(value: string | undefined): number[] {
   if (value === undefined) return [];
@@ -122,36 +135,6 @@ function parseLevels(value: string | undefined): number[] {
     if (Number.isFinite(n)) out.add(n);
   }
   return [...out];
-}
-
-function classify(tags: Record<string, string>): Category | null {
-  if (tags['indoor'] === 'wall') return 'wall';
-  if (
-    tags['railway'] === 'platform' ||
-    tags['public_transport'] === 'platform'
-  ) {
-    return 'platform';
-  }
-  if (tags['railway'] === 'subway_entrance' || tags['entrance'])
-    return 'entrance';
-  if (tags['highway'] === 'steps') return 'steps';
-  if (
-    tags['railway'] === 'rail' ||
-    tags['railway'] === 'subway' ||
-    tags['railway'] === 'light_rail'
-  ) {
-    return 'rail';
-  }
-  if (['room', 'area', 'corridor', 'yes'].includes(tags['indoor'] ?? '')) {
-    return 'floor';
-  }
-  if (
-    ['footway', 'corridor', 'pedestrian'].includes(tags['highway'] ?? '') &&
-    (tags['indoor'] === 'yes' || tags['tunnel'] || tags['level'] !== undefined)
-  ) {
-    return 'footway';
-  }
-  return null;
 }
 
 /**
@@ -215,6 +198,99 @@ class LineBuilder {
         coords[0]!,
         y,
         coords[1]!,
+      );
+    }
+  }
+
+  /**
+   * A path widened into a ribbon: both edges, tied across at intervals.
+   *
+   * OSM records a corridor as its centreline, which says where you can walk but
+   * nothing about how much room there is — and at Shinjuku that is most of the
+   * information. A single stroke made the main east-west concourse look
+   * identical to a service passage.
+   *
+   * Offsets use the *averaged* normal at each vertex rather than the segment
+   * normal, so the two edges stay parallel through a corner instead of pinching
+   * shut on the inside and gapping on the outside.
+   */
+  ribbon(
+    coords: number[],
+    y: number,
+    halfWidth: number,
+    tieEveryM: number,
+  ): void {
+    const n = coords.length / 2;
+    if (n < 2) return;
+
+    const left: number[] = [];
+    const right: number[] = [];
+    for (let i = 0; i < n; i++) {
+      // Direction into and out of this vertex; ends use whichever exists.
+      const prev = i > 0 ? i - 1 : i;
+      const next = i < n - 1 ? i + 1 : i;
+      let dx = coords[next * 2]! - coords[prev * 2]!;
+      let dz = coords[next * 2 + 1]! - coords[prev * 2 + 1]!;
+      const length = Math.hypot(dx, dz);
+      if (length < 1e-6) {
+        dx = 1;
+        dz = 0;
+      } else {
+        dx /= length;
+        dz /= length;
+      }
+      // Perpendicular, in the ground plane.
+      const nx = -dz * halfWidth;
+      const nz = dx * halfWidth;
+      left.push(coords[i * 2]! + nx, coords[i * 2 + 1]! + nz);
+      right.push(coords[i * 2]! - nx, coords[i * 2 + 1]! - nz);
+    }
+
+    this.polyline(left, y);
+    this.polyline(right, y);
+
+    // Cross ties, and always at both ends so the ribbon reads as closed.
+    let since = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (i > 0) {
+        since += Math.hypot(
+          coords[i * 2]! - coords[(i - 1) * 2]!,
+          coords[i * 2 + 1]! - coords[(i - 1) * 2 + 1]!,
+        );
+      }
+      if (i === 0 || i === n - 1 || since >= tieEveryM) {
+        this.edge(
+          left[i * 2]!,
+          y,
+          left[i * 2 + 1]!,
+          right[i * 2]!,
+          y,
+          right[i * 2 + 1]!,
+        );
+        since = 0;
+      }
+    }
+  }
+
+  /**
+   * A closed footprint given height: its outline top and bottom, tied by
+   * verticals at every corner.
+   *
+   * What turns a platform from a sticker on the floor into something a train
+   * pulls alongside.
+   */
+  prism(coords: number[], base: number, top: number): void {
+    this.polyline(coords, base, true);
+    this.polyline(coords, top, true);
+    const n = coords.length / 2;
+    for (let i = 0; i < n; i++) {
+      this.edge(
+        coords[i * 2]!,
+        base,
+        coords[i * 2 + 1]!,
+        coords[i * 2]!,
+        top,
+        coords[i * 2 + 1]!,
       );
     }
   }
@@ -447,20 +523,19 @@ async function main(): Promise<void> {
           const base = floor + extent.base;
           const top = floor + extent.top;
 
+          const halfWidth = HALF_WIDTH[category];
           if (category === 'wall') {
             mesh.wall(coords, base, top, WALL_TIE_SPACING_M);
-          } else if (
-            closed &&
-            (category === 'floor' || category === 'platform')
-          ) {
-            // Floor plate outline, plus a head-height repeat so a room reads as
-            // a volume rather than a sticker on the ground.
+          } else if (category === 'platform' && closed) {
+            // A slab with height, so a train pulls up alongside something.
+            mesh.prism(coords, top, top + PLATFORM_EDGE_LIFT_M);
+          } else if (closed && category === 'floor') {
             mesh.polyline(coords, top, true);
-            if (category === 'platform') {
-              mesh.polyline(coords, top + PLATFORM_EDGE_LIFT_M, true);
-            }
+          } else if (halfWidth !== undefined) {
+            // Circulation is a centreline in OSM and a space in life.
+            mesh.ribbon(coords, top, halfWidth, TIE_SPACING_M[category] ?? 6);
           } else {
-            // Circulation and track are lines in the source and stay lines here.
+            // Track stays a line: it is one in the source and one on the ground.
             mesh.polyline(coords, top);
           }
           bump(`${subId}|${category}`);

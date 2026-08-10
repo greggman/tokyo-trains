@@ -107,7 +107,7 @@ fn vs(
   let distance = length(mid - camera.eye);
   let cue = mix(
     1.0,
-    clamp(camera.focusDistance * 1.6 / max(distance, 1.0), 0.22, 1.0),
+    clamp(camera.focusDistance * 1.6 / max(distance, 1.0), 0.45, 1.0),
     part.params.z,
   );
 
