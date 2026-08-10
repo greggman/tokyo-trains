@@ -20,9 +20,11 @@ import {
 } from './transit/trains.ts';
 import {toServiceMoment, calendarCandidates, DAY_SEC} from './core/time.ts';
 import {consistFor, carOffsetM, type Consist} from './transit/consist.ts';
+import {carriagePose, type CarriagePose} from './transit/carriage.ts';
 import {geoToEnu} from './core/geo.ts';
 import {AppUi, type ClockState, type LegendEntry} from './ui/app.ts';
 import {StationLabels, type StationArea} from './ui/labels.ts';
+import {showAbout, caveats} from './ui/about.ts';
 
 /** Line widths in pixels, by style category. */
 const WIDTH = {
@@ -639,8 +641,7 @@ async function main(): Promise<void> {
     consistFor(r.id, r.label),
   );
   const carData: F32 = new Float32Array(MAX_CARS * 12);
-  const carPoint = {x: 0, y: 0, z: 0};
-  const carAhead = {x: 0, y: 0, z: 0};
+  const car: CarriagePose = {x: 0, y: 0, z: 0, dx: 1, dz: 0};
 
   // Precompute which calendar each train's railway should use today, so the
   // per-frame filter is an array lookup rather than string work.
@@ -670,9 +671,30 @@ async function main(): Promise<void> {
     clock,
     backend,
     stationAreas,
+    // Exposed so the visual harness can find a train on a real curve rather
+    // than a camera position guessed at from a screenshot.
+    network,
   };
 
   boot.style.display = 'none';
+
+  // Up front, not in a footnote: this view looks far more authoritative than it
+  // is, and someone who reads the caveats and then looks is better served than
+  // someone who looks first and finds out later.
+  const disclaimer = () =>
+    showAbout(
+      caveats({
+        syntheticLines: syntheticCount,
+        totalLines: timetableFile.manifest.railways.length,
+        trackOnlyLines: timetableFile.manifest.railways.filter(
+          r => !r.hasService,
+        ).length,
+      }),
+    );
+  disclaimer();
+  document.querySelector('.places .about')?.addEventListener('click', () => {
+    disclaimer();
+  });
 
   let lastFrame = performance.now();
   let uiAccumulator = 0;
@@ -732,44 +754,24 @@ async function main(): Promise<void> {
           // The formation straddles the reported position, so `carOffsetM` is
           // signed towards the front and `dir` turns it into arc space.
           const centre = pose.arc + dir * carOffsetM(consist, i);
-          network.sampleAt(pose.railway, centre, carPoint);
-
-          // Tangent along INCREASING arc, deliberately independent of which way
-          // this train runs. Sampling "ahead of travel" instead looks equivalent
-          // and is not: about 0.08% of route vertices fold back on themselves
-          // (shortest-path stitching through stub track), and there a
-          // travel-relative sample hands both directions the same vector, which
-          // cancels the offset and puts opposing trains back on top of each
-          // other. Taking one tangent and flipping it by `direction` cannot.
-          network.sampleAt(pose.railway, centre + 4, carAhead);
-          let tx = carAhead.x - carPoint.x;
-          let tz = carAhead.z - carPoint.z;
-          if (Math.hypot(tx, tz) < 1e-4) {
-            // At the very end of a route the forward sample clamps; look back.
-            network.sampleAt(pose.railway, centre - 4, carAhead);
-            tx = carPoint.x - carAhead.x;
-            tz = carPoint.z - carAhead.z;
-          }
-          const len = Math.hypot(tx, tz);
-          if (len < 1e-4) {
-            tx = 1;
-            tz = 0;
-          } else {
-            tx /= len;
-            tz /= len;
-          }
-
-          // Turn the tangent to face the way this train is actually going.
-          const dx = tx * dir;
-          const dz = tz * dir;
+          carriagePose(
+            network,
+            pose.railway,
+            centre,
+            consist.carLengthM * 0.5,
+            dir,
+            car,
+          );
+          const dx = car.dx;
+          const dz = car.dz;
 
           // Left of travel. Render space is x=East, y=Up, z=South, so
           // left = up x forward = (dz, -dx). Facing north (0,-1) that gives
           // (-1, 0), which is west — correct.
           const o = cars * 12;
-          carData[o] = carPoint.x + dz * lateral;
-          carData[o + 1] = carPoint.y;
-          carData[o + 2] = carPoint.z - dx * lateral;
+          carData[o] = car.x + dz * lateral;
+          carData[o + 1] = car.y;
+          carData[o + 2] = car.z - dx * lateral;
           carData[o + 3] = colour;
           carData[o + 4] = dx;
           carData[o + 5] = dz;

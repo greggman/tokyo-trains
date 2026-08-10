@@ -6,6 +6,10 @@ page.on('pageerror', e => console.log('PAGE ERROR:', e.message));
 await page.goto('http://localhost:8080/', {waitUntil: 'networkidle0'});
 await new Promise(r => setTimeout(r, 2500));
 
+// The disclaimer covers the map on load; dismiss it so the harness can drive
+// the page exactly as a reader would after closing it.
+await page.evaluate(() => document.querySelector('.about-dismiss')?.click());
+
 // Quiet-hours check: scrub to 02:00 (service sec 82800).
 await page.evaluate(() => {
   const el = document.querySelector('.scrub');

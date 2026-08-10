@@ -30,6 +30,9 @@ no adapter, or a device request that fails. Both backends draw the same scene; t
 chosen once at startup, because a canvas configured for one graphics API cannot be reconfigured
 for another.
 
+A **disclaimer** appears on load and is reachable again from the `?` button. It looks more
+authoritative than it is, so the caveats go in front of the map rather than in a footnote.
+
 **Station names** appear as HTML over the canvas, in Japanese or romanised (toggle bottom-left).
 Which ones show is importance against distance: zoomed out to the whole region only the six
 national hubs are labelled, and more fill in as the camera closes on somewhere. Romanisation comes

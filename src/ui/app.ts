@@ -75,6 +75,7 @@ export class AppUi {
       <div class="panel places">
         <button class="focus-complex">Shinjuku complex</button>
         <button class="focus-network">Whole network</button>
+        <button class="about" title="What this map gets wrong">?</button>
       </div>
       <details class="panel legend">
         <summary class="legend-head">

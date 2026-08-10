@@ -186,6 +186,18 @@ direction to follow. Height stays level past a terminus rather than sloping off 
 Measured across 57,874 carriage-to-carriage joints: 21 bends beyond 90° remain (0.036%), every one
 of them on a line containing a fold and none near a terminus.
 
+**Carriages are rigid bodies.** Each car is placed by sampling the track half a body length either
+way and spanning the **chord** between those two points, rather than by taking the tangent at its
+midpoint. Through a curve the body then cuts the corner and the coupling gaps open on the outside,
+which is what a real formation does; the tangent version left every car exactly parallel to the
+track beneath it, so a curve read as a bent extrusion rather than a chain of straight boxes. See
+`src/transit/carriage.ts`.
+
+Worth knowing if you go to test this: on **constant** curvature the chord between two points
+symmetric about the midpoint is exactly parallel to the tangent there, so a circular arc cannot
+tell the two methods apart. Real routes are polylines, where all the curvature sits at vertices,
+and that is where they differ.
+
 **Station areas.** Platforms cluster into one marker, which is what makes Shinjuku and Ikebukuro
 announce themselves at network zoom. Two rules govern it:
 

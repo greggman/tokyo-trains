@@ -5,6 +5,10 @@ await p.setViewport({width: 1280, height: 800});
 p.on('pageerror', e => console.log('PAGEERROR:', e.message.slice(0, 200)));
 await p.goto('http://localhost:8080/', {waitUntil: 'networkidle0'});
 await new Promise(r => setTimeout(r, 2500));
+
+// The disclaimer covers the map on load; dismiss it so the harness can drive
+// the page exactly as a reader would after closing it.
+await p.evaluate(() => document.querySelector('.about-dismiss')?.click());
 await p.evaluate(() => document.querySelector('.focus-complex').click());
 await new Promise(r => setTimeout(r, 2500));
 const stats = await p.evaluate(() => new Promise(res => {
