@@ -641,7 +641,7 @@ async function main(): Promise<void> {
     consistFor(r.id, r.label),
   );
   const carData: F32 = new Float32Array(MAX_CARS * 12);
-  const car: CarriagePose = {x: 0, y: 0, z: 0, dx: 1, dz: 0};
+  const car: CarriagePose = {x: 0, y: 0, z: 0, dx: 1, dz: 0, slope: 0};
 
   // Precompute which calendar each train's railway should use today, so the
   // per-frame filter is an array lookup rather than string work.
@@ -778,6 +778,7 @@ async function main(): Promise<void> {
           carData[o + 6] = consist.carLengthM * 0.5;
           carData[o + 7] = consist.widthM * 0.5;
           carData[o + 8] = consist.heightM;
+          carData[o + 9] = car.slope;
           cars++;
         }
         continue;

@@ -40,7 +40,7 @@ const straight = {
   },
 };
 
-const pose = (): CarriagePose => ({x: 0, y: 0, z: 0, dx: 0, dz: 0});
+const pose = (): CarriagePose => ({x: 0, y: 0, z: 0, dx: 0, dz: 0, slope: 0});
 
 suite('carriage placement', () => {
   test('the body spans its own two ends', () => {
@@ -135,6 +135,27 @@ suite('carriage placement', () => {
     carriagePose(straight, 0, 500, 10, 1, out);
     // 490/50 and 510/50 average to 10 — the body does not sit at one end's level.
     assert.ok(Math.abs(out.y - 10) < 1e-9, `y was ${out.y}`);
+  });
+
+  test('gradient is reported, and flips with direction', () => {
+    // Without this the shader has no way to pitch the body, and a carriage on
+    // the Ōedo Line's 38.5 m descent into Shinjuku stays level while the track
+    // under it dives.
+    const up = pose();
+    const down = pose();
+    carriagePose(straight, 0, 500, 10, 1, up);
+    carriagePose(straight, 0, 500, 10, -1, down);
+
+    // The track climbs 1 in 50 along increasing arc.
+    assert.ok(Math.abs(up.slope - 0.02) < 1e-9, `slope was ${up.slope}`);
+    // A train running the other way down the same track is descending.
+    assert.ok(Math.abs(down.slope + 0.02) < 1e-9, `slope was ${down.slope}`);
+  });
+
+  test('level track reports no gradient', () => {
+    const out = pose();
+    carriagePose(new ArcTrack(), 0, 100, 10, 1, out);
+    assert.equal(out.slope, 0);
   });
 
   test('a degenerate sample does not produce a NaN heading', () => {

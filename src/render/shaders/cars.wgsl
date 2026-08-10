@@ -16,8 +16,8 @@ struct Camera {
 @group(0) @binding(0) var<uniform> camera : Camera;
 // Three vec4 per carriage:
 //   a: xyz = centre in ENU (y is track height), w = packed rgb
-//   b: xy = unit heading along the track, z = half length, w = half width
-//   c: x = body height
+//   b: xy = unit heading in the horizontal plane, z = half length, w = half width
+//   c: x = body height, y = gradient (rise per metre travelled horizontally)
 @group(0) @binding(1) var<storage, read> cars : array<vec4<f32>>;
 
 struct VertexOut {
@@ -85,34 +85,49 @@ fn vs(
   let halfLength = b.z;
   let halfWidth = b.w;
   let bodyHeight = c.x;
+  let gradient = c.y;
 
   let corner = cubeCorner(vertexIndex);
   let normal = cubeNormal(vertexIndex);
 
-  // Local axes: x runs along the track, z across it, y up.
-  let forward = vec2<f32>(b.x, b.y);
-  let right = vec2<f32>(-b.y, b.x);
+  // A full 3D frame, so a carriage on a gradient tips with the track instead of
+  // staying level and sinking through it. Around Shinjuku the Oedo Line drops
+  // 38.5 m over its approach; with a fixed up-vector the bodies stayed flat and
+  // the chain read as a staircase of level boxes rather than a descending train.
+  //
+  // The gradient is exaggerated with the height, not before it. The vertical
+  // scale is applied here rather than on the CPU precisely so the body's pitch
+  // and the track's apparent slope cannot disagree.
+  let forward = normalize(vec3<f32>(
+    b.x,
+    gradient * camera.verticalScale,
+    b.y,
+  ));
+  // Cross with world up first: that keeps `right` horizontal, so a carriage on a
+  // gradient pitches without also rolling.
+  let right = normalize(cross(forward, vec3<f32>(0.0, 1.0, 0.0)));
+  let up = cross(right, forward);
 
   let local = vec3<f32>(
     corner.x * halfLength,
     corner.y * bodyHeight * 0.5,
     corner.z * halfWidth,
   );
-  let world = vec3<f32>(
-    a.x + forward.x * local.x + right.x * local.z,
-    // Exaggerate the rail *height* so the train meets the platform the x-ray
-    // draws, but never the body itself. Scaling both turned a 3.6 m carriage
-    // into a 14.4 m one — a tall thin plate standing across the track rather
-    // than a box lying along it.
-    a.y * camera.verticalScale + local.y + bodyHeight * 0.5,
-    a.z + forward.y * local.x + right.y * local.z,
-  );
 
-  let worldNormal = vec3<f32>(
-    forward.x * normal.x + right.x * normal.z,
-    normal.y,
-    forward.y * normal.x + right.y * normal.z,
-  );
+  // Exaggerate the rail *height* so the train meets the platform the x-ray
+  // draws, but never the body itself. Scaling both turned a 3.6 m carriage into
+  // a 14.4 m one — a tall thin plate standing across the track rather than a box
+  // lying along it.
+  let base = vec3<f32>(a.x, a.y * camera.verticalScale, a.z);
+  let world = base
+    + forward * local.x
+    + right * local.z
+    // Lift by half a body so the floor sits on the rail, along the body's own
+    // up rather than the world's.
+    + up * (local.y + bodyHeight * 0.5);
+
+  let worldNormal =
+    forward * normal.x + up * normal.y + right * normal.z;
 
   var out : VertexOut;
   out.position = camera.viewProj * vec4<f32>(world, 1.0);

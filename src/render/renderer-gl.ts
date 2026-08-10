@@ -318,6 +318,7 @@ export class GlRenderer implements Renderer {
       out[at + 8] = data[i * 12 + 6]!;
       out[at + 9] = data[i * 12 + 7]!;
       out[at + 10] = data[i * 12 + 8]!;
+      out[at + 11] = data[i * 12 + 9]!;
     }
     this.upload(this.cars, out, this.carCount, CAR_STRIDE);
   }

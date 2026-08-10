@@ -11,10 +11,10 @@ uniform float uVerticalScale;
 // xyz = centre in ENU (y is track height).
 in vec3 aCenter;
 in vec3 aColor;
-// xy = unit heading along the track, z = half length, w = half width.
+// xy = unit heading in the horizontal plane, z = half length, w = half width.
 in vec4 aAxis;
-// x = body height.
-in float aBodyHeight;
+// x = body height, y = gradient (rise per metre travelled horizontally).
+in vec2 aBody;
 
 out vec3 vNormal;
 out vec3 vColor;
@@ -60,31 +60,38 @@ void main() {
 
   float halfLength = aAxis.z;
   float halfWidth = aAxis.w;
+  float bodyHeight = aBody.x;
+  float gradient = aBody.y;
 
-  // Local axes: x runs along the track, z across it, y up.
-  vec2 forward = aAxis.xy;
-  vec2 right = vec2(-aAxis.y, aAxis.x);
+  // A full 3D frame, so a carriage on a gradient tips with the track instead of
+  // staying level and sinking through it. The gradient is exaggerated with the
+  // height, not before it, so the body's pitch and the track's apparent slope
+  // cannot disagree.
+  vec3 forward = normalize(vec3(aAxis.x, gradient * uVerticalScale, aAxis.y));
+  // Cross with world up first: that keeps `right` horizontal, so a carriage on a
+  // gradient pitches without also rolling.
+  vec3 right = normalize(cross(forward, vec3(0.0, 1.0, 0.0)));
+  vec3 up = cross(right, forward);
 
   vec3 local = vec3(
     corner.x * halfLength,
-    corner.y * aBodyHeight * 0.5,
+    corner.y * bodyHeight * 0.5,
     corner.z * halfWidth
   );
-  vec3 world = vec3(
-    aCenter.x + forward.x * local.x + right.x * local.z,
-    // Exaggerate the rail *height* so the train meets the platform the x-ray
-    // draws, but never the body itself. Scaling both turned a 3.6 m carriage
-    // into a 14.4 m one.
-    aCenter.y * uVerticalScale + local.y + aBodyHeight * 0.5,
-    aCenter.z + forward.y * local.x + right.y * local.z
-  );
+
+  // Exaggerate the rail *height* so the train meets the platform the x-ray
+  // draws, but never the body itself. Scaling both turned a 3.6 m carriage into
+  // a 14.4 m one.
+  vec3 base = vec3(aCenter.x, aCenter.y * uVerticalScale, aCenter.z);
+  vec3 world = base
+    + forward * local.x
+    + right * local.z
+    // Lift by half a body so the floor sits on the rail, along the body's own
+    // up rather than the world's.
+    + up * (local.y + bodyHeight * 0.5);
 
   gl_Position = uViewProj * vec4(world, 1.0);
-  vNormal = vec3(
-    forward.x * normal.x + right.x * normal.z,
-    normal.y,
-    forward.y * normal.x + right.y * normal.z
-  );
+  vNormal = forward * normal.x + up * normal.y + right * normal.z;
   vColor = aColor;
   vAlongCar = corner.x;
 }

@@ -24,9 +24,19 @@ export interface CarriagePose {
   x: number;
   y: number;
   z: number;
-  /** Unit heading in the direction of travel. */
+  /** Unit heading in the direction of travel, in the horizontal plane. */
   dx: number;
   dz: number;
+  /**
+   * Rise over run along that heading — metres of climb per metre travelled
+   * horizontally, signed by direction.
+   *
+   * A gradient rather than a full 3D heading because the renderer exaggerates
+   * height and this has to be exaggerated with it. Handing the shader a finished
+   * 3D vector computed from true heights would leave the body level while the
+   * track it stands on tips four times as steeply.
+   */
+  slope: number;
 }
 
 const back = {x: 0, y: 0, z: 0};
@@ -71,4 +81,7 @@ export function carriagePose(
   out.z = (back.z + front.z) * 0.5;
   out.dx = tx * direction;
   out.dz = tz * direction;
+  // Signed with direction like the heading is: a train running the other way
+  // down the same slope is descending, and its nose must drop rather than rise.
+  out.slope = length < 1e-4 ? 0 : ((front.y - back.y) / length) * direction;
 }

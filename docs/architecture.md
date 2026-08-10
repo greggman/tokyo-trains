@@ -198,6 +198,18 @@ symmetric about the midpoint is exactly parallel to the tangent there, so a circ
 tell the two methods apart. Real routes are polylines, where all the curvature sits at vertices,
 and that is where they differ.
 
+The body also **pitches** with the track. `carriagePose` reports a gradient — rise per metre
+travelled horizontally, signed by direction — and the shader builds a full orthonormal frame from
+it: forward from the heading plus that gradient, right by crossing with world up (which keeps it
+horizontal, so a carriage pitches without rolling), and up from those two. Before this the frame
+had a hardcoded up-vector and every car stayed level, so the Ōedo Line's 38.5 m descent into
+Shinjuku read as a staircase of flat boxes.
+
+The gradient crosses to the GPU as a slope rather than a finished 3D heading **on purpose**:
+vertical exaggeration is applied in the shader, so a heading computed from true heights would leave
+the body level while the track under it tips four times as steeply. Sending the ratio lets one
+place own the exaggeration.
+
 **Station areas.** Platforms cluster into one marker, which is what makes Shinjuku and Ikebukuro
 announce themselves at network zoom. Two rules govern it:
 

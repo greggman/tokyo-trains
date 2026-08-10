@@ -14,7 +14,7 @@ import type {AttributeSpec} from './gl.ts';
 export const LINE_STRIDE = 13; // ends(4) heights(2) color(4) style(3)
 export const XRAY_STRIDE = 13; // start(3) end(3) color(4) params(3)
 export const TRAIN_STRIDE = 7; // position(3) color(3) dwelling(1)
-export const CAR_STRIDE = 11; // center(3) color(3) axis(4) bodyHeight(1)
+export const CAR_STRIDE = 12; // center(3) color(3) axis(4) body(2)
 export const STATION_STRIDE = 3; // xz + line count
 
 export const LINE_ATTRS: AttributeSpec[] = [
@@ -41,7 +41,7 @@ export const CAR_ATTRS: AttributeSpec[] = [
   {name: 'aCenter', size: 3, offset: 0},
   {name: 'aColor', size: 3, offset: 3},
   {name: 'aAxis', size: 4, offset: 6},
-  {name: 'aBodyHeight', size: 1, offset: 10},
+  {name: 'aBody', size: 2, offset: 10},
 ];
 
 export const STATION_ATTRS: AttributeSpec[] = [
