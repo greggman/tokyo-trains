@@ -43,6 +43,17 @@
         position: fixed;
         inset: 0;
         pointer-events: none;
+        /*
+         * Above #labels, which claims 1.
+         *
+         * This has to live on the existing rule. A second `#ui { position:
+         * relative; z-index: 2 }` block further down set the layering and
+         * silently overrode `position: fixed` with it — which collapsed #ui to a
+         * zero-height box in normal flow, so every panel positioned with
+         * `bottom:` resolved 83px above the top of the screen and the whole
+         * bottom-left panel went missing.
+         */
+        z-index: 2;
         padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
           env(safe-area-inset-left);
       }
@@ -292,6 +303,9 @@
         max-width: 60%;
       }
       @media (max-width: 640px) {
+        button {
+          padding: 1px;
+        }
         .clock {
           left: 8px;
           right: 8px;
@@ -405,10 +419,6 @@
         z-index: 1;
         overflow: hidden;
         contain: strict;
-      }
-      #ui {
-        position: relative;
-        z-index: 2;
       }
       .station-label {
         position: absolute;

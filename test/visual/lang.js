@@ -39,6 +39,28 @@ await page.evaluate(() => {
 });
 await new Promise(r => setTimeout(r, 1200));
 
+// Every control must actually be on screen. A duplicate `#ui` rule once
+// overrode `position: fixed` with `position: relative`, which collapsed the
+// container to zero height and put the whole bottom-left panel — the language
+// checkbox included — 83px above the top of the window. Nothing threw, the
+// elements were visible and clickable to a script, and several screenshots went
+// by without anyone noticing.
+const offscreen = await page.evaluate(() => {
+  const bad = [];
+  for (const el of document.querySelectorAll('.panel, .attribution, .lang, .vtoggle')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) {
+      bad.push(`${el.className || el.id} at ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+    }
+  }
+  return bad;
+});
+if (offscreen.length) {
+  console.error(`off-screen UI: ${offscreen.join('; ')}`);
+  process.exitCode = 1;
+}
+
 const state = await page.evaluate(() => {
   const cjk = /[぀-ヿ㐀-鿿]/;
   const text = els => [...els].map(e => e.textContent.trim()).filter(Boolean);
