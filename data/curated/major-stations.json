@@ -1,0 +1,17 @@
+{
+  "note": [
+    "Stations important enough to label at any zoom, including fully zoomed out.",
+    "",
+    "This is hand-authored because no signal in the data ranks them correctly.",
+    "The obvious automatic metric is how many routes meet at a cluster, and it",
+    "gets the answer wrong: it puts 高崎 and 千葉 (5 routes each) above 上野 (4),",
+    "and 品川 does not make the top twenty at all. Shinagawa's importance comes",
+    "from Shinkansen and Haneda connectivity, which N02 route geometry has no way",
+    "to express, and Shinjuku is split across operators by the 320 m clustering",
+    "radius so it counts as 5 rather than the ~10 lines actually there.",
+    "",
+    "So the six national hubs are named, and route count handles everything else",
+    "as the camera gets closer. Matched on the Japanese name; see build-timetable."
+  ],
+  "always": ["新宿", "渋谷", "池袋", "上野", "東京", "品川"]
+}

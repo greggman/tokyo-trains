@@ -316,10 +316,102 @@
           bottom: 8px;
         }
       }
+
+      /* --- Station labels ------------------------------------------------- */
+      #labels {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        /* Above the canvas, below the panels — #ui claims z-index 2. A name
+           painted over the legend is worse than no name at all. */
+        z-index: 1;
+        overflow: hidden;
+        contain: strict;
+      }
+      #ui {
+        position: relative;
+        z-index: 2;
+      }
+      .station-label {
+        position: absolute;
+        top: 0;
+        left: 0;
+        /* Positioned by transform alone, so moving one never triggers layout. */
+        will-change: transform;
+        white-space: nowrap;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        color: #eaf1fb;
+        /*
+         * An outline around the glyphs, not a stroke through them.
+         *
+         * `-webkit-text-stroke` centres the stroke on the glyph outline, so it
+         * eats half its width into the letterform and thins the type — which at
+         * 11px in CJK closes up the counters entirely. Eight offset shadows sit
+         * entirely *behind* the fill, so the letterform is untouched and the
+         * name stays readable over a bright station dot or a line running under
+         * it.
+         */
+        text-shadow:
+          0 0 3px rgba(2, 5, 10, 0.95),
+          1px 0 0 rgba(2, 5, 10, 0.95),
+          -1px 0 0 rgba(2, 5, 10, 0.95),
+          0 1px 0 rgba(2, 5, 10, 0.95),
+          0 -1px 0 rgba(2, 5, 10, 0.95),
+          1px 1px 0 rgba(2, 5, 10, 0.95),
+          -1px 1px 0 rgba(2, 5, 10, 0.95),
+          1px -1px 0 rgba(2, 5, 10, 0.95),
+          -1px -1px 0 rgba(2, 5, 10, 0.95);
+      }
+      .station-label.major {
+        font-size: 13px;
+        color: #fff;
+      }
+
+      /* --- Legend filtering ----------------------------------------------- */
+      .legend input[type='checkbox'] {
+        margin: 0 6px 0 0;
+        flex: none;
+        accent-color: #6fb0ff;
+      }
+      .legend .op > summary {
+        display: flex;
+        align-items: center;
+      }
+      .legend .filtered .label,
+      .legend .filtered .op-name {
+        opacity: 0.45;
+      }
+      .legend .filter-note {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 4px 0 2px;
+        color: var(--dim);
+      }
+      .legend .filter-note button {
+        font: inherit;
+        color: var(--fg);
+        background: rgba(120, 150, 190, 0.16);
+        border: 1px solid var(--edge);
+        border-radius: 4px;
+        padding: 1px 7px;
+        cursor: pointer;
+      }
+      .lang {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+        user-select: none;
+      }
     </style>
   </head>
   <body>
     <canvas id="view"></canvas>
+    <div id="labels"></div>
     <div id="ui"></div>
     <div id="boot"></div>
     <script type="module" src="./build/main.js"></script>

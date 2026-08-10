@@ -30,6 +30,17 @@ no adapter, or a device request that fails. Both backends draw the same scene; t
 chosen once at startup, because a canvas configured for one graphics API cannot be reconfigured
 for another.
 
+**Station names** appear as HTML over the canvas, in Japanese or romanised (toggle bottom-left).
+Which ones show is importance against distance: zoomed out to the whole region only the six
+national hubs are labelled, and more fill in as the camera closes on somewhere. Romanisation comes
+from OSM's `name:en` — nothing in 日暮里 says "Nippori", so the reading has to come from a source
+that records it — and covers 99% of the 1774 clustered station areas.
+
+**Filtering:** tick a company in the legend to show only its lines, or tick individual lines. An
+unticked box means *no opinion*, so nothing ticked shows everything, and a ticked company narrows
+to its own ticked lines as soon as there are any — you never have to untick the company first.
+Trains, station markers and labels all follow the filter; the coastline does not.
+
 **Mouse:** drag to pan, shift-drag (or right-drag) to orbit, wheel to zoom toward the pointer.
 
 **Touch:** one finger pans; two fingers pinch to zoom, twist to rotate, and drag up or down to

@@ -794,9 +794,68 @@ async function main(): Promise<void> {
     }
   }
 
+  // --- Names ---------------------------------------------------------------
+  //
+  // N02 names stations in Japanese only, and there is no general way to romanise
+  // a Japanese place name from its characters — 日暮里 is Nippori and nothing in
+  // the kanji says so. OSM records the reading as `name:en` on the station node,
+  // for 2143 of the 2166 station nodes in this view.
+  interface OsmStation {
+    x: number;
+    z: number;
+    ja: string;
+    en: string;
+  }
+  const osmStations: OsmStation[] = [];
+  try {
+    const raw = JSON.parse(
+      await readFile(join(RAW_OSM, 'stations.json'), 'utf8'),
+    ) as {
+      elements: Array<{
+        lat?: number;
+        lon?: number;
+        tags?: Record<string, string>;
+      }>;
+    };
+    for (const el of raw.elements) {
+      const en = el.tags?.['name:en'];
+      const ja = el.tags?.['name'];
+      if (!en || el.lat === undefined || el.lon === undefined) continue;
+      const e = geoToEnu(el.lat, el.lon);
+      osmStations.push({x: e.x, z: e.z, ja: ja ?? '', en});
+    }
+  } catch {
+    log(
+      '  no OSM station names — run `npm run fetch:stations`; labels stay 日本語',
+    );
+  }
+
+  // Grid index: 1774 areas against 2166 stations is small, but not small enough
+  // to be worth 3.8 million distance tests.
+  const NAME_RADIUS_M = 700;
+  const nameGrid = new Map<string, OsmStation[]>();
+  for (const st of osmStations) {
+    const key = `${Math.floor(st.x / NAME_RADIUS_M)},${Math.floor(st.z / NAME_RADIUS_M)}`;
+    const bucket = nameGrid.get(key);
+    if (bucket) bucket.push(st);
+    else nameGrid.set(key, [st]);
+  }
+
+  const major = new Set(
+    (
+      JSON.parse(
+        await readFile(join(CURATED, 'major-stations.json'), 'utf8'),
+      ) as {always: string[]}
+    ).always,
+  );
+
   const areaXZ = new Float32Array(areas.length * 2);
   const areaLines = new Uint8Array(areas.length);
+  /** 1 for a station named in major-stations.json; see that file for why. */
+  const areaMajor = new Uint8Array(areas.length);
   const areaNames: string[] = [];
+  const areaNamesEn: string[] = [];
+  let romanised = 0;
   for (let i = 0; i < areas.length; i++) {
     const a = areas[i]!;
     areaXZ[i * 2] = a.x;
@@ -812,7 +871,52 @@ async function main(): Promise<void> {
       }
     }
     areaNames.push(bestName);
+    areaMajor[i] = major.has(bestName) ? 1 : 0;
+
+    // Prefer an OSM station whose Japanese name matches, at any distance within
+    // the radius, over a nearer one that does not: several of these clusters sit
+    // between two differently-named stations, and the nearest is often the wrong
+    // one. 新宿 and 新線新宿 are 200 m apart and romanise differently.
+    const cx = Math.floor(a.x / NAME_RADIUS_M);
+    const cz = Math.floor(a.z / NAME_RADIUS_M);
+    let matched: string | null = null;
+    let nearest: string | null = null;
+    let bestDistance = NAME_RADIUS_M * NAME_RADIUS_M;
+    let bestMatchDistance = Infinity;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (const st of nameGrid.get(`${cx + dx},${cz + dz}`) ?? []) {
+          const d = (st.x - a.x) ** 2 + (st.z - a.z) ** 2;
+          if (d > NAME_RADIUS_M * NAME_RADIUS_M) continue;
+          if (st.ja === bestName && d < bestMatchDistance) {
+            bestMatchDistance = d;
+            matched = st.en;
+          }
+          if (d < bestDistance) {
+            bestDistance = d;
+            nearest = st.en;
+          }
+        }
+      }
+    }
+    const en = matched ?? nearest;
+    if (en) romanised++;
+    areaNamesEn.push(en ?? bestName);
   }
+  log(
+    `  ${romanised}/${areas.length} station areas have an English name ` +
+      `(${((romanised / areas.length) * 100).toFixed(0)}%)`,
+  );
+
+  // Which railways serve each area, as a ragged array: needed so filtering the
+  // legend to one company can hide the stations that company does not serve.
+  const areaRailwayStarts = new Uint32Array(areas.length + 1);
+  const railwayList: number[] = [];
+  for (let i = 0; i < areas.length; i++) {
+    areaRailwayStarts[i] = railwayList.length;
+    for (const r of areas[i]!.railways) railwayList.push(r);
+  }
+  areaRailwayStarts[areas.length] = railwayList.length;
 
   const hubs = areas.filter(a => a.railways.size >= 4).length;
   log(
@@ -850,6 +954,13 @@ async function main(): Promise<void> {
     {name: 'stopDepart', fmt: 'u32', data: Uint32Array.from(stopDepart)},
     {name: 'areaXZ', fmt: 'f32x2', data: areaXZ},
     {name: 'areaLines', fmt: 'u8', data: areaLines},
+    {name: 'areaMajor', fmt: 'u8', data: areaMajor},
+    {name: 'areaRailwayStarts', fmt: 'u32', data: areaRailwayStarts},
+    {
+      name: 'areaRailways',
+      fmt: 'u16',
+      data: Uint16Array.from(railwayList),
+    },
   ];
 
   const outPath = join(ASSETS, 'timetables.stn');
@@ -890,6 +1001,7 @@ async function main(): Promise<void> {
       stopCount: stopStation.length,
       trainNumbers,
       areaNames,
+      areaNamesEn,
       attribution: [
         '公共交通オープンデータセンター (CC BY 4.0)',
         '国土数値情報 N02 鉄道データ (国土交通省)',

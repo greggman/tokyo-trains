@@ -63,7 +63,11 @@ async function main(): Promise<void> {
       log(`fetching station names from ${new URL(endpoint).host}`);
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: {'content-type': 'application/x-www-form-urlencoded'},
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          // Overpass answers 406 to a request without a recognisable client.
+          'user-agent': 'tokyo-trains/0.0.1 (open data viewer)',
+        },
         body: new URLSearchParams({data: body}),
       });
       if (!response.ok) {

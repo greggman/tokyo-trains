@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "node tools/dev-server.ts",
     "build": "node tools/build.ts",
-    "fetch": "npm run fetch:odpt && npm run fetch:n02 && npm run fetch:basemap && npm run fetch:osm",
+    "fetch": "npm run fetch:odpt && npm run fetch:n02 && npm run fetch:basemap && npm run fetch:osm && npm run fetch:stations",
     "fetch:odpt": "node tools/fetch-odpt.ts",
     "fetch:n02": "node tools/fetch-n02.ts",
     "fetch:basemap": "node tools/fetch-basemap.ts",
@@ -21,6 +21,7 @@
     "build:basemap": "node tools/build-basemap.ts",
     "assets": "npm run build:basemap && npm run build:timetable && npm run build:complex",
     "fetch:osm": "node tools/fetch-osm.ts",
+    "fetch:stations": "node tools/fetch-osm-stations.ts",
     "build:complex": "node tools/build-complex.ts",
     "dist": "node tools/dist.ts",
     "check": "npm run typecheck && npm run lint && npm test"

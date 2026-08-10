@@ -67,6 +67,13 @@ export interface TimetableManifest {
   trainNumbers: string[];
   /** Display name per clustered station area, parallel to the areaXZ chunk. */
   areaNames: string[];
+  /**
+   * The same names romanised, from OSM's `name:en`.
+   *
+   * Falls back to the Japanese name where OSM has no station within range —
+   * about 1% of areas — so this is always the same length and never empty.
+   */
+  areaNamesEn: string[];
   attribution: string[];
 }
 

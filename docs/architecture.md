@@ -12,6 +12,10 @@ src/
     geo.ts                # WGS84 -> ENU, world origin, camera-relative helpers
     time.ts               # service-day clock, calendar selection, holidays
     events.ts             # tiny typed emitter
+  ui/
+    app.ts                # clock, legend, toggles
+    filter.ts             # the two-level legend filter rule, as a pure function
+    labels.ts             # pooled DOM station labels
   render/
     api.ts                # what the app asks of a renderer; the backend seam
     create.ts             # WebGPU, falling back to WebGL2

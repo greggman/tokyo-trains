@@ -1,6 +1,7 @@
 /**
  * DOM overlay: clock, coverage legend, attribution. Plain DOM, no framework.
  */
+import {resolveLineFilter, type FilterGroup} from './filter.ts';
 import {
   DAY_SEC,
   formatServiceDay,
@@ -185,6 +186,40 @@ export class AppUi {
     host.appendChild(label);
   }
 
+  /**
+   * Japanese or romanised station names.
+   *
+   * Both are the real name of the place — 新宿 is what the signs say, Shinjuku is
+   * what a visitor can pronounce and search for — so this is a toggle rather than
+   * a setting with a correct answer. Romaji is the default because the rest of
+   * the interface is in English.
+   */
+  setLanguageToggle(onChange: (language: 'ja' | 'en') => void): void {
+    const host = document.querySelector('.places');
+    if (!host) return;
+
+    const label = document.createElement('label');
+    label.className = 'lang';
+    label.title = 'Station names in Japanese or romanised';
+
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+
+    const text = document.createElement('span');
+    const sync = () => {
+      text.textContent = box.checked ? '日本語' : 'Rōmaji';
+    };
+    sync();
+
+    box.addEventListener('change', () => {
+      sync();
+      onChange(box.checked ? 'ja' : 'en');
+    });
+
+    label.append(box, text);
+    host.appendChild(label);
+  }
+
   /** Wire the two framing shortcuts. Search and a full selector arrive in M5. */
   onFocus(complex: () => void, network: () => void): void {
     document
@@ -222,6 +257,7 @@ export class AppUi {
     entries: LegendEntry[],
     attribution: string[],
     onHighlight?: (styles: number[]) => void,
+    onFilter?: (visible: Set<number> | null) => void,
   ): void {
     const host = document.querySelector('.legend .entries');
     if (!host) return;
@@ -246,6 +282,50 @@ export class AppUi {
       return b[1].length - a[1].length;
     });
 
+    // --- Filtering ---------------------------------------------------------
+    //
+    // Two levels of checkbox with one rule between them: an unticked panel means
+    // "no opinion", so nothing ticked anywhere shows everything, and ticking a
+    // company shows all of it until you tick specific lines within it. That way
+    // the common case (show me one company) is one click, and narrowing further
+    // never requires first unticking what you already said.
+    const checkedCompanies = new Set<string>();
+    const checkedLines = new Set<number>();
+    const filterGroups: FilterGroup[] = groups.map(([operator, lines]) => ({
+      operator,
+      styles: lines.map(l => l.styleIndex),
+    }));
+
+    const resolveFilter = () =>
+      resolveLineFilter(filterGroups, checkedCompanies, checkedLines);
+
+    const rows: Array<{styleIndex: number; row: HTMLElement}> = [];
+    const companyRows: Array<{operator: string; row: HTMLElement}> = [];
+    const noteHost = document.createElement('div');
+    noteHost.className = 'filter-note';
+    noteHost.style.display = 'none';
+
+    const applyFilter = () => {
+      const visible = resolveFilter();
+      for (const {styleIndex, row} of rows) {
+        row.classList.toggle(
+          'filtered',
+          visible !== null && !visible.has(styleIndex),
+        );
+      }
+      for (const {operator, row} of companyRows) {
+        const lines = byOperator.get(operator) ?? [];
+        const anyVisible =
+          visible === null || lines.some(l => visible.has(l.styleIndex));
+        row.classList.toggle('filtered', !anyVisible);
+      }
+      const shown = visible === null ? entries.length : visible.size;
+      noteHost.style.display = visible === null ? 'none' : '';
+      const label = noteHost.querySelector('span');
+      if (label) label.textContent = `showing ${shown} of ${entries.length}`;
+      onFilter?.(visible);
+    };
+
     for (const [operator, lines] of groups) {
       const published = lines.some(e => e.published);
 
@@ -261,6 +341,20 @@ export class AppUi {
         '<span class="op-name"></span><span class="op-count"></span>';
       summary.querySelector('.op-name')!.textContent = operator || '—';
       summary.querySelector('.op-count')!.textContent = String(lines.length);
+
+      const companyBox = document.createElement('input');
+      companyBox.type = 'checkbox';
+      companyBox.title = `Show ${operator || 'this company'}`;
+      // Without this the click reaches the summary and toggles the disclosure,
+      // so ticking a company would also collapse the lines you are about to tick.
+      companyBox.addEventListener('click', e => e.stopPropagation());
+      companyBox.addEventListener('change', () => {
+        if (companyBox.checked) checkedCompanies.add(operator);
+        else checkedCompanies.delete(operator);
+        applyFilter();
+      });
+      summary.prepend(companyBox);
+      companyRows.push({operator, row: summary});
       details.appendChild(summary);
 
       for (const line of lines) {
@@ -270,6 +364,17 @@ export class AppUi {
           `<span class="swatch" style="background:${linearToCss(line.color)}"></span>` +
           '<span class="label"></span><span class="tag"></span>';
         row.querySelector('.label')!.textContent = line.label;
+
+        const lineBox = document.createElement('input');
+        lineBox.type = 'checkbox';
+        lineBox.title = `Show ${line.label}`;
+        lineBox.addEventListener('change', () => {
+          if (lineBox.checked) checkedLines.add(line.styleIndex);
+          else checkedLines.delete(line.styleIndex);
+          applyFilter();
+        });
+        row.prepend(lineBox);
+        rows.push({styleIndex: line.styleIndex, row});
         // Stop propagation so a line's own hover wins over its company's.
         row.addEventListener('pointerenter', e => {
           e.stopPropagation();
@@ -291,6 +396,22 @@ export class AppUi {
       }
       host.appendChild(details);
     }
+
+    noteHost.innerHTML = '<span></span>';
+    const clear = document.createElement('button');
+    clear.textContent = 'show all';
+    clear.addEventListener('click', () => {
+      checkedCompanies.clear();
+      checkedLines.clear();
+      for (const box of host.querySelectorAll<HTMLInputElement>(
+        'input[type=checkbox]',
+      )) {
+        box.checked = false;
+      }
+      applyFilter();
+    });
+    noteHost.appendChild(clear);
+    host.appendChild(noteHost);
 
     const note = document.createElement('div');
     note.className = 'note';

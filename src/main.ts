@@ -22,6 +22,7 @@ import {toServiceMoment, calendarCandidates, DAY_SEC} from './core/time.ts';
 import {consistFor, carOffsetM, type Consist} from './transit/consist.ts';
 import {geoToEnu} from './core/geo.ts';
 import {AppUi, type ClockState, type LegendEntry} from './ui/app.ts';
+import {StationLabels, type StationArea} from './ui/labels.ts';
 
 /** Line widths in pixels, by style category. */
 const WIDTH = {
@@ -247,7 +248,12 @@ function buildLineGeometry(
     starts: Uint32Array;
     manifest: TimetableManifest;
   },
-): {geometry: LineGeometry; legend: LegendEntry[]} {
+): {
+  geometry: LineGeometry;
+  legend: LegendEntry[];
+  /** Style index of railway 0; railway r is at routeStyleBase + r. */
+  routeStyleBase: number;
+} {
   const styleColors: number[] = [];
   const styleWidths: number[] = [];
   const legend: LegendEntry[] = [];
@@ -334,6 +340,7 @@ function buildLineGeometry(
       styleWidths: toF32(styleWidths),
     },
     legend,
+    routeStyleBase,
   };
 }
 
@@ -398,7 +405,7 @@ async function main(): Promise<void> {
 
   const network = new Network(timetableFile);
 
-  const {geometry, legend} = buildLineGeometry(
+  const {geometry, legend, routeStyleBase} = buildLineGeometry(
     {
       points: basemapFile.f32('points'),
       starts: basemapFile.u32('starts'),
@@ -419,17 +426,44 @@ async function main(): Promise<void> {
   renderer.initCars(MAX_CARS);
 
   // Station areas: x, z, line count, unused.
+  const stationAreas: StationArea[] = [];
+  /** The unfiltered marker buffer, kept so clearing the filter can restore it. */
+  let allStationData: F32 = new Float32Array(0);
   {
     const xz = timetableFile.f32('areaXZ');
     const lines = timetableFile.u8('areaLines');
-    const areas: F32 = new Float32Array(lines.length * 4);
+    const major = timetableFile.u8('areaMajor');
+    const railwayStarts = timetableFile.u32('areaRailwayStarts');
+    const railwayList = timetableFile.u16('areaRailways');
+    const names = timetableFile.manifest.areaNames;
+    const namesEn = timetableFile.manifest.areaNamesEn;
+
+    allStationData = new Float32Array(lines.length * 4);
+    const areas = allStationData;
     for (let i = 0; i < lines.length; i++) {
       areas[i * 4] = xz[i * 2]!;
       areas[i * 4 + 1] = xz[i * 2 + 1]!;
       areas[i * 4 + 2] = lines[i]!;
+
+      stationAreas.push({
+        x: xz[i * 2]!,
+        z: xz[i * 2 + 1]!,
+        lines: lines[i]!,
+        major: major[i] === 1,
+        ja: names[i] ?? '',
+        en: namesEn[i] ?? names[i] ?? '',
+        railways: Array.from(
+          railwayList.subarray(railwayStarts[i]!, railwayStarts[i + 1]!),
+        ),
+      });
     }
     renderer.setStationAreas(areas);
   }
+
+  const labels = new StationLabels(
+    document.querySelector<HTMLElement>('#labels')!,
+  );
+  labels.setAreas(stationAreas);
 
   // --- Clock -----------------------------------------------------------------
   const now = toServiceMoment(new Date());
@@ -459,7 +493,9 @@ async function main(): Promise<void> {
       ...complexFile.manifest.attribution,
     ],
     styles => renderer.setHighlightedStyles(styles),
+    visible => applyLineFilter(visible),
   );
+  ui.setLanguageToggle(language => labels.setLanguage(language));
   ui.sync();
 
   // --- Camera ----------------------------------------------------------------
@@ -528,6 +564,65 @@ async function main(): Promise<void> {
     direction: 1,
   };
   const active: number[] = [];
+  /**
+   * Which railways to draw, mirroring the legend's checkboxes.
+   *
+   * A byte per railway rather than a Set: this is read once per active train per
+   * frame, some thousands of times, and a typed-array index beats a hash lookup
+   * by enough to matter at that rate.
+   */
+  const railwayVisible = new Uint8Array(
+    timetableFile.manifest.railways.length,
+  ).fill(1);
+
+  function applyLineFilter(visible: Set<number> | null): void {
+    for (let r = 0; r < railwayVisible.length; r++) {
+      railwayVisible[r] =
+        visible === null || visible.has(routeStyleBase + r) ? 1 : 0;
+    }
+
+    if (visible === null) {
+      renderer.setVisibleStyles(null);
+      labels.setVisibleRailways(null);
+      renderer.setStationAreas(allStationData);
+      return;
+    }
+
+    // The legend filters *railways*. Styles below routeStyleBase are the
+    // basemap — coastline, rivers, lakes — which are not lines anyone ticked and
+    // must survive any filter, or narrowing to one company deletes the map it
+    // runs across.
+    const withBasemap = new Set(visible);
+    for (let i = 0; i < routeStyleBase; i++) withBasemap.add(i);
+    renderer.setVisibleStyles(withBasemap);
+
+    const shownRailways = new Set<number>();
+    for (let r = 0; r < railwayVisible.length; r++) {
+      if (railwayVisible[r]) shownRailways.add(r);
+    }
+    // Labels and markers follow the same filter: with one company shown, a dot
+    // on a station it does not serve is pointing at nothing.
+    labels.setVisibleRailways(shownRailways);
+
+    const kept: number[] = [];
+    for (let i = 0; i < stationAreas.length; i++) {
+      if (stationAreas[i]!.railways.some(r => shownRailways.has(r)))
+        kept.push(i);
+    }
+    const filtered: F32 = new Float32Array(kept.length * 4);
+    for (let i = 0; i < kept.length; i++) {
+      const area = stationAreas[kept[i]!]!;
+      filtered[i * 4] = area.x;
+      filtered[i * 4 + 1] = area.z;
+      // Re-count against what is actually shown, so a marker's size describes
+      // the network on screen rather than one that has been filtered away.
+      filtered[i * 4 + 2] = area.railways.filter(r =>
+        shownRailways.has(r),
+      ).length;
+    }
+    renderer.setStationAreas(filtered);
+  }
+
   const railwayColors = timetableFile.manifest.railways.map(r =>
     packColor(r.color),
   );
@@ -609,6 +704,7 @@ async function main(): Promise<void> {
 
     for (const train of active) {
       if (!network.poseAt(train, clock.sec, pose)) continue;
+      if (!railwayVisible[pose.railway]) continue;
 
       const near =
         (pose.x - eyeX) * (pose.x - eyeX) + (pose.z - eyeZ) * (pose.z - eyeZ) <
@@ -709,6 +805,9 @@ async function main(): Promise<void> {
       renderer.complexOpacity,
       camera.eye,
     );
+    // After render, using the same matrix: a label projected from last frame's
+    // camera visibly trails its dot whenever the view is moving.
+    labels.update(viewProj, camera.eye, width, height, renderer.verticalScale);
 
     uiAccumulator += dt;
     if (uiAccumulator > 0.1) {
