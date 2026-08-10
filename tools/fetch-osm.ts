@@ -71,7 +71,7 @@ async function fetchOverpass(body: string): Promise<string> {
           method: 'POST',
           headers: {
             'content-type': 'application/x-www-form-urlencoded',
-            'user-agent': 't-subway/0.0.1 (open data viewer)',
+            'user-agent': 'tokyo-trains/0.0.1 (open data viewer)',
           },
           body: `data=${encodeURIComponent(body)}`,
         });

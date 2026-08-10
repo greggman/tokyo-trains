@@ -6,7 +6,7 @@ import {join, basename} from 'node:path';
 import {ensureDir} from './paths.ts';
 
 /** Be a polite client: these are free public services run by other people. */
-const USER_AGENT = 't-subway/0.0.1 (open data viewer; https://github.com/)';
+const USER_AGENT = 'tokyo-trains/0.0.1 (open data viewer; https://github.com/)';
 const RETRIES = 3;
 
 export function log(...args: unknown[]): void {

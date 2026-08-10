@@ -1,4 +1,4 @@
-# t-subway — X-Ray 3D Tokyo Station Viewer
+# tokyo-trains — X-Ray 3D Tokyo Station Viewer
 
 A browser-based, library-free 3D viewer that renders Tokyo's rail **station complexes** as
 translucent "x-ray" cutaways seen from outside, with trains moving through them driven by

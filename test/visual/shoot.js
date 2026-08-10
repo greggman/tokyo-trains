@@ -4,7 +4,7 @@
  */
 import puppeteer from 'puppeteer';
 
-const out = process.argv[2] ?? '/tmp/t-subway.png';
+const out = process.argv[2] ?? '/tmp/tokyo-trains.png';
 const setSec = process.argv[3];
 const setDate = process.argv[4];
 const focus = process.argv[5];

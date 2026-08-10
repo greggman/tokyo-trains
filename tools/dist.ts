@@ -6,7 +6,7 @@
  * src/, tools/, data/ and node_modules, none of which belong on a web server.
  *
  * Everything the page references is document-relative, so dist/ works unchanged
- * at a domain root or under a project path like /t-subway/.
+ * at a domain root or under a project path like /tokyo-trains/.
  */
 import {cp, mkdir, rm, readdir, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
