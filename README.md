@@ -30,6 +30,12 @@ no adapter, or a device request that fails. Both backends draw the same scene; t
 chosen once at startup, because a canvas configured for one graphics API cannot be reconfigured
 for another.
 
+**Japanese or rōmaji** for every name on screen — stations, lines and operators together — via the
+`日本語` checkbox. The choice is remembered; with none stored it follows the browser's first
+preferred language, Japanese for `ja` and `zh` readers and rōmaji for everyone else. Line and
+operator names in English come from OSM `name:en` where it has them and from
+[data/curated/names-en.json](data/curated/names-en.json) where it does not.
+
 A **disclaimer** appears on load and is reachable again from the `?` button. It looks more
 authoritative than it is, so the caveats go in front of the map rather than in a footnote.
 

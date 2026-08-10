@@ -42,6 +42,13 @@ export interface ChunkDescriptor {
 export interface StyleDescriptor {
   id: string;
   label: string;
+  /**
+   * The same label in Japanese.
+   *
+   * Every name the legend shows has to exist in both languages or the panel
+   * ends up half-translated, which reads worse than either language alone.
+   */
+  labelJa: string;
   category: 'coast' | 'river' | 'lake' | 'rail';
   /** Linear RGB, 0..1. */
   color: [number, number, number];

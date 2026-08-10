@@ -18,6 +18,7 @@ import {
   extractDepthHints,
   assignRouteHeights,
   matchDepthHints,
+  lineKey,
   type DepthHint,
 } from './lib/track-depth.ts';
 import {writeStn, type PendingChunk} from './lib/stn-write.ts';
@@ -336,6 +337,125 @@ async function main(): Promise<void> {
     stationsByKey.set(key, list);
   }
 
+  // --- English line and operator names ---------------------------------------
+  //
+  // N02 is Japanese-only and ODPT gives English titles for the six Toei lines
+  // and nothing else, so a language toggle built on those alone would show a
+  // legend that was English for Toei and Japanese for the other 141 — worse than
+  // either language on its own. OSM tags `name:en` and `operator:en` on the rail
+  // ways themselves; see tools/fetch-osm-lines.ts for why ways and not relations.
+  interface OsmLine {
+    name: string;
+    nameEn: string;
+    operator: string;
+    operatorEn: string;
+  }
+  const osmLines: OsmLine[] = await readFile(
+    join(RAW_OSM, 'lines.json'),
+    'utf8',
+  )
+    .then(text => JSON.parse(text) as OsmLine[])
+    .catch(() => {
+      log(
+        '  no OSM line names — run `npm run fetch:lines`; legend stays 日本語',
+      );
+      return [] as OsmLine[];
+    });
+
+  /**
+   * Normalise an operator name for comparison. OSM writes the same company as
+   * 京成電鉄, "京成電鉄 (Keisei Electric Railway)" or nothing at all.
+   */
+  const operatorKey = (name: string) =>
+    name
+      .replace(/[（(].*?[）)]/g, '')
+      .replace(/株式会社/g, '')
+      .replace(/\s+/g, '')
+      .trim();
+
+  /**
+   * The bare company name, without its corporate suffix: 京成電鉄 -> 京成.
+   *
+   * OSM usually prefixes the line name with this — 京成千原線 where N02 says
+   * 千原線 — so it is what lets the two be matched at all.
+   */
+  const operatorShort = (name: string) =>
+    operatorKey(name).replace(
+      /(電気鉄道|旅客鉄道|高速鉄道|新都市鉄道|都市モノレール|モノレール|地下鉄|電鉄|鉄道|鐵道|交通局|交通)$/,
+      '',
+    );
+
+  // Hand-authored names for what OSM does not carry. Kept as a fallback rather
+  // than an override so the open data stays the source of record.
+  const curatedNames = JSON.parse(
+    await readFile(join(CURATED, 'names-en.json'), 'utf8'),
+  ) as {operators: Record<string, string>; lines: Record<string, string>};
+  const curatedUsed = new Set<string>();
+
+  const englishFor = (
+    operator: string,
+    line: string,
+  ): {label: string; operator: string} => {
+    const wantLine = lineKey(line);
+    const wantOperator = operatorKey(operator);
+    const shortOperator = operatorShort(operator);
+
+    // Restrict to this company first. Line names repeat across operators — both
+    // Toei and Seibu run a 新宿線, three companies run a 本線 — so an
+    // operator-blind match is a coin flip on exactly the ambiguous cases.
+    const mine = osmLines.filter(candidate => {
+      const theirs = operatorKey(candidate.operator);
+      if (theirs && wantOperator) {
+        if (theirs.includes(wantOperator) || wantOperator.includes(theirs)) {
+          return true;
+        }
+      }
+      // OSM often leaves `operator` off but writes it into the line name.
+      return (
+        shortOperator.length >= 2 && candidate.name.includes(shortOperator)
+      );
+    });
+
+    const exact = mine.find(candidate => lineKey(candidate.name) === wantLine);
+    // Otherwise accept OSM's operator-prefixed form: 京成千原線 for 千原線. A
+    // one-character name cannot identify anything, and `lineKey` reduces
+    // "1号線" to nothing at all, so those never match.
+    const suffix =
+      wantLine.length >= 2
+        ? mine.find(candidate => {
+            const theirs = lineKey(candidate.name);
+            return theirs.endsWith(wantLine) || wantLine.endsWith(theirs);
+          })
+        : undefined;
+    const chosen = exact ?? suffix ?? (mine.length === 1 ? mine[0] : undefined);
+
+    const curatedLine = curatedNames.lines[`${operator}|${line}`];
+    const curatedOperator = curatedNames.operators[operator];
+    if (curatedLine) curatedUsed.add(`lines|${operator}|${line}`);
+    if (curatedOperator) curatedUsed.add(`operators|${operator}`);
+
+    // Curated first. It is twenty-odd hand-checked entries written precisely
+    // because the open data was unusable here — OSM gives 東京都 as "Bureau of
+    // Transportation, Tokyo Metropolitan Government", which is correct and will
+    // not fit in a legend column that also has to hold a line name.
+    //
+    // `||` rather than `??` throughout: OSM records an absent operator as an
+    // empty string, and `??` treats that as a value, so the fallback never fired
+    // for the eighteen operators that needed it.
+    return {
+      label: curatedLine || chosen?.nameEn || '',
+      operator:
+        curatedOperator ||
+        osmLines.find(
+          candidate =>
+            candidate.operatorEn &&
+            operatorKey(candidate.operator) === wantOperator,
+        )?.operatorEn ||
+        chosen?.operatorEn ||
+        '',
+    };
+  };
+
   // --- Track heights ---------------------------------------------------------
   const levels = JSON.parse(
     await readFile(join(CURATED, 'levels.json'), 'utf8'),
@@ -383,6 +503,7 @@ async function main(): Promise<void> {
     isLoop: boolean;
     label: string;
     labelEn: string;
+    operatorEn: string;
     operator: string;
     color: [number, number, number];
     lengthM: number;
@@ -557,7 +678,11 @@ async function main(): Promise<void> {
       id,
       isLoop: route.isLoop,
       label: odptRailway?.['odpt:railwayTitle']?.ja ?? lineName ?? key,
-      labelEn: odptRailway?.['odpt:railwayTitle']?.en ?? '',
+      // ODPT's title where it has one (Toei), OSM's otherwise.
+      labelEn:
+        odptRailway?.['odpt:railwayTitle']?.en ||
+        englishFor(operatorName ?? '', lineName ?? '').label,
+      operatorEn: englishFor(operatorName ?? '', lineName ?? '').operator,
       operator: operatorName ?? '',
       color: hexToLinear(
         odptRailway?.['odpt:color'] ??

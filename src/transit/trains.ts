@@ -31,6 +31,8 @@ export interface RailwayInfo {
   label: string;
   labelEn: string;
   operator: string;
+  /** Operator name in English, from OSM `operator:en`; may be empty. */
+  operatorEn: string;
   color: [number, number, number];
   lengthM: number;
   /** True when the route closes back on itself. */

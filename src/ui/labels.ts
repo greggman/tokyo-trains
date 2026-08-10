@@ -1,3 +1,5 @@
+import type {Language} from './language.ts';
+
 /**
  * Station name labels, as DOM over the canvas.
  *
@@ -29,8 +31,6 @@ export interface StationArea {
   /** Railway indices serving this area, for legend filtering. */
   railways: number[];
 }
-
-export type Language = 'ja' | 'en';
 
 /**
  * Never draw more than this many at once.

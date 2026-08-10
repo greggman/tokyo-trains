@@ -2,6 +2,7 @@
  * DOM overlay: clock, coverage legend, attribution. Plain DOM, no framework.
  */
 import {resolveLineFilter, type FilterGroup} from './filter.ts';
+import {nameIn, type Language} from './language.ts';
 import {
   DAY_SEC,
   formatServiceDay,
@@ -23,8 +24,12 @@ export interface ClockState {
 const RATES = [1, 10, 60, 600];
 
 export interface LegendEntry {
+  /** Romanised name. Falls back to the Japanese one where none is published. */
   label: string;
+  labelJa: string;
+  /** Japanese operator name. Also the grouping key, so it must not change. */
   operator: string;
+  operatorEn: string;
   /** Line-style index the renderer uses, so hovering can highlight this line. */
   styleIndex: number;
   color: [number, number, number];
@@ -188,32 +193,39 @@ export class AppUi {
   }
 
   /**
-   * Japanese or romanised station names.
+   * Japanese or romanised place names, for the whole interface at once.
    *
    * Both are the real name of the place — 新宿 is what the signs say, Shinjuku is
    * what a visitor can pronounce and search for — so this is a toggle rather than
-   * a setting with a correct answer. Romaji is the default because the rest of
-   * the interface is in English.
+   * a setting with a correct answer.
+   *
+   * It has to drive the legend and the map together. Half-translating was worse
+   * than either language alone: the legend said 大江戸線 while the map said
+   * Tochomae, so the same line read as two unrelated things depending on where
+   * you looked.
    */
-  setLanguageToggle(onChange: (language: 'ja' | 'en') => void): void {
+  setLanguageToggle(
+    initial: Language,
+    onChange: (language: Language) => void,
+  ): void {
     const host = document.querySelector('.places');
     if (!host) return;
 
     const label = document.createElement('label');
     label.className = 'lang';
-    label.title = 'Station names in Japanese or romanised';
+    label.title = 'Show station, line and operator names in Japanese';
 
     const box = document.createElement('input');
     box.type = 'checkbox';
+    box.checked = initial === 'ja';
 
+    // Always in Japanese, both states. A romaji reader recognises 日本語 as the
+    // thing they are turning on, and a Japanese reader should not have to look
+    // for the word "Japanese" written in English.
     const text = document.createElement('span');
-    const sync = () => {
-      text.textContent = box.checked ? '日本語' : 'Rōmaji';
-    };
-    sync();
+    text.textContent = '日本語';
 
     box.addEventListener('change', () => {
-      sync();
       onChange(box.checked ? 'ja' : 'en');
     });
 
@@ -229,6 +241,18 @@ export class AppUi {
     document
       .querySelector('.focus-network')
       ?.addEventListener('click', network);
+  }
+
+  /** Elements showing a place name, with both spellings of it. */
+  private named: Array<{el: HTMLElement; ja: string; en: string}> = [];
+  private language: Language = 'en';
+
+  /** Rewrite every name in the legend. Call on a language change. */
+  setLanguage(language: Language): void {
+    this.language = language;
+    for (const {el, ja, en} of this.named) {
+      el.textContent = nameIn(language, ja, en);
+    }
   }
 
   private syntheticNote =
@@ -302,6 +326,9 @@ export class AppUi {
 
     const rows: Array<{styleIndex: number; row: HTMLElement}> = [];
     const companyRows: Array<{operator: string; row: HTMLElement}> = [];
+    // Switching language rewrites these in place. Rebuilding the panel would be
+    // simpler and would throw away every open disclosure and every tick.
+    this.named = [];
     const noteHost = document.createElement('div');
     noteHost.className = 'filter-note';
     noteHost.style.display = 'none';
@@ -340,7 +367,14 @@ export class AppUi {
       const summary = document.createElement('summary');
       summary.innerHTML =
         '<span class="op-name"></span><span class="op-count"></span>';
-      summary.querySelector('.op-name')!.textContent = operator || '—';
+      const opName = summary.querySelector<HTMLElement>('.op-name')!;
+      const anyOf = lines[0];
+      this.named.push({
+        el: opName,
+        ja: operator,
+        en: anyOf?.operatorEn || operator,
+      });
+      opName.textContent = nameIn(this.language, operator, anyOf?.operatorEn);
       summary.querySelector('.op-count')!.textContent = String(lines.length);
 
       const companyBox = document.createElement('input');
@@ -364,7 +398,9 @@ export class AppUi {
         row.innerHTML =
           `<span class="swatch" style="background:${linearToCss(line.color)}"></span>` +
           '<span class="label"></span><span class="tag"></span>';
-        row.querySelector('.label')!.textContent = line.label;
+        const labelEl = row.querySelector<HTMLElement>('.label')!;
+        this.named.push({el: labelEl, ja: line.labelJa, en: line.label});
+        labelEl.textContent = nameIn(this.language, line.labelJa, line.label);
 
         const lineBox = document.createElement('input');
         lineBox.type = 'checkbox';

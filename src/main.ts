@@ -25,6 +25,7 @@ import {geoToEnu} from './core/geo.ts';
 import {AppUi, type ClockState, type LegendEntry} from './ui/app.ts';
 import {StationLabels, type StationArea} from './ui/labels.ts';
 import {showAbout, caveats} from './ui/about.ts';
+import {preferredLanguage, storeLanguage} from './ui/language.ts';
 
 /** Line widths in pixels, by style category. */
 const WIDTH = {
@@ -283,7 +284,9 @@ function buildLineGeometry(
     styleWidths.push(r.synthetic ? WIDTH.synthetic : WIDTH.route);
     legend.push({
       label: r.labelEn || r.label,
-      operator: r.operator || 'Toei',
+      labelJa: r.label,
+      operator: r.operator || '東京都',
+      operatorEn: r.operatorEn || r.operator || 'Toei',
       styleIndex: routeStyleBase + routes.manifest.railways.indexOf(r),
       color: r.color,
       published: !r.synthetic && r.hasService,
@@ -506,7 +509,15 @@ async function main(): Promise<void> {
     styles => renderer.setHighlightedStyles(styles),
     visible => applyLineFilter(visible),
   );
-  ui.setLanguageToggle(language => labels.setLanguage(language));
+  // One switch for every name on screen, remembered between visits.
+  const language = preferredLanguage();
+  ui.setLanguage(language);
+  labels.setLanguage(language);
+  ui.setLanguageToggle(language, next => {
+    storeLanguage(next);
+    ui.setLanguage(next);
+    labels.setLanguage(next);
+  });
   ui.sync();
 
   // --- Camera ----------------------------------------------------------------

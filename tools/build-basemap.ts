@@ -222,6 +222,7 @@ async function main(): Promise<void> {
   const coastStyle = addStyle({
     id: 'coast',
     label: 'Coastline',
+    labelJa: '海岸線',
     category: 'coast',
     color: hexToLinear('#4E7098'),
     hasSchedule: false,
@@ -238,6 +239,7 @@ async function main(): Promise<void> {
   const riverStyle = addStyle({
     id: 'river',
     label: 'Rivers',
+    labelJa: '河川',
     category: 'river',
     color: hexToLinear('#2E4C6E'),
     hasSchedule: false,
@@ -254,6 +256,7 @@ async function main(): Promise<void> {
   const lakeStyle = addStyle({
     id: 'lake',
     label: 'Lakes',
+    labelJa: '湖沼',
     category: 'lake',
     color: hexToLinear('#2E4C6E'),
     hasSchedule: false,
@@ -286,6 +289,7 @@ async function main(): Promise<void> {
   const unscheduledStyle = addStyle({
     id: 'rail-unscheduled',
     label: 'No timetable data',
+    labelJa: '時刻表データなし',
     category: 'rail',
     color: hexToLinear(UNSCHEDULED_COLOR),
     hasSchedule: false,
@@ -297,7 +301,10 @@ async function main(): Promise<void> {
       `${j.n02Operator} ${j.n02Line}`,
       addStyle({
         id: j.railway,
+        // N02 carries only the Japanese name; these rows are not shown in the
+        // legend anyway, since every rail line now comes from route geometry.
         label: j.n02Line,
+        labelJa: j.n02Line,
         category: 'rail',
         color: hexToLinear(j.color),
         hasSchedule: true,

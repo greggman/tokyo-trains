@@ -210,6 +210,20 @@ vertical exaggeration is applied in the shader, so a heading computed from true 
 the body level while the track under it tips four times as steeply. Sending the ratio lets one
 place own the exaggeration.
 
+**Names exist in both languages, everywhere.** A place has two real names — 新宿 is what the signs
+say, Shinjuku is what a visitor can pronounce — so the language is a setting, and the important
+property is that it applies to *everything at once*. The first version toggled only the map labels,
+which left a legend that was English for the six Toei lines (ODPT publishes titles for those) and
+Japanese for the other 141, with rōmaji station names over the top: internally consistent nowhere.
+
+English line and operator names come from OSM `name:en` / `operator:en`, matched to N02 by operator
+first and then by name, because line names repeat across companies — both Toei and Seibu run a
+新宿線, three companies run a 本線. That covers 127 of 147 lines; the rest are in
+`data/curated/names-en.json`, mostly municipal subway lines that are genuinely numbered rather than
+named (Yokohama's 1号線 and 3号線 are together the Blue Line, which no matcher will derive).
+`labelJa` on the basemap styles covers the other direction. Tests assert both columns are complete,
+so a half-translated panel fails the build rather than shipping.
+
 **Station areas.** Platforms cluster into one marker, which is what makes Shinjuku and Ikebukuro
 announce themselves at network zoom. Two rules govern it:
 
