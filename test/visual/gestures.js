@@ -98,6 +98,52 @@ const result = await page.evaluate(async () => {
   );
   out.panPitchDelta = camera.desired.pitch - before.pitch;
 
+  // --- double tap and slide zooms ------------------------------------------
+  const tap = (x, y) => {
+    send('pointerdown', 1, x, y);
+    send('pointerup', 1, x, y);
+  };
+
+  reset();
+  before = snap();
+  tap(450, 350);
+  send('pointerdown', 1, 450, 350);
+  send('pointermove', 1, 450, 450); // slide down
+  send('pointerup', 1, 450, 450);
+  out.doubleTapDownRatio = camera.desired.distance / before.distance;
+
+  reset();
+  before = snap();
+  tap(450, 350);
+  send('pointerdown', 1, 450, 350);
+  send('pointermove', 1, 450, 250); // slide up
+  send('pointerup', 1, 450, 250);
+  out.doubleTapUpRatio = camera.desired.distance / before.distance;
+  out.doubleTapPitchDelta = camera.desired.pitch - before.pitch;
+
+  // A single tap followed by a slide must still pan, not zoom: the double tap
+  // has to be two taps, not merely two touches.
+  reset();
+  before = snap();
+  send('pointerdown', 1, 450, 350);
+  send('pointermove', 1, 450, 450);
+  send('pointerup', 1, 450, 450);
+  out.singleDragRatio = camera.desired.distance / before.distance;
+  out.singleDragMoved = Math.hypot(
+    camera.desired.targetX - before.targetX,
+    camera.desired.targetZ - before.targetZ,
+  );
+
+  // And a tap that lands somewhere else is a new tap, not the second half of a
+  // double one.
+  reset();
+  before = snap();
+  tap(200, 200);
+  send('pointerdown', 1, 600, 500);
+  send('pointermove', 1, 600, 600);
+  send('pointerup', 1, 600, 600);
+  out.farTapRatio = camera.desired.distance / before.distance;
+
   return out;
 });
 
@@ -113,5 +159,17 @@ check('tilt does not rotate', Math.abs(result.tiltYawDelta) < 0.01);
 check('tilt does not zoom', Math.abs(result.tiltDistRatio - 1) < 0.05);
 check('one finger pans', result.panMoved > 50);
 check('pan does not tilt', Math.abs(result.panPitchDelta) < 0.001);
+check('double tap and slide down zooms in', result.doubleTapDownRatio > 1.4);
+check('double tap and slide up zooms out', result.doubleTapUpRatio < 0.7);
+check(
+  'double-tap zoom does not tilt',
+  Math.abs(result.doubleTapPitchDelta) < 0.001,
+);
+check('a lone drag still pans', result.singleDragMoved > 50);
+check('a lone drag does not zoom', Math.abs(result.singleDragRatio - 1) < 0.01);
+check(
+  'a tap somewhere else does not arm the zoom',
+  Math.abs(result.farTapRatio - 1) < 0.01,
+);
 
 await browser.close();

@@ -60,9 +60,10 @@ Trains, station markers and labels all follow the filter; the coastline does not
 
 **Mouse:** drag to pan, shift-drag (or right-drag) to orbit, wheel to zoom toward the pointer.
 
-**Touch:** one finger pans; two fingers pinch to zoom, twist to rotate, and drag up or down to
-tilt. Tilt is the one a phone has no other way to reach, and a station x-ray is unreadable from
-directly overhead.
+**Touch:** one finger pans; **double-tap and slide** zooms one-handed, down to zoom in; two fingers
+pinch to zoom, twist to rotate, and drag up or down to tilt. Tilt is the one a phone has no other
+way to reach, and a station x-ray is unreadable from directly overhead. Both zoom gestures anchor
+where you touched, so the thing you are aiming at stays under your finger.
 
 The line legend collapses to a single bar — closed by default on a phone, where 147 lines would
 otherwise cover half the screen. The clock panel scrubs through the service day and picks a date — holidays select

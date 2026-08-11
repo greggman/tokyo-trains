@@ -10,10 +10,11 @@
  *
  * Touch gets the same four degrees of freedom without a keyboard:
  *
- *   one finger      pan, anchored to the point grabbed
- *   two-finger pinch  zoom, anchored between the fingers
- *   two-finger twist  rotate
- *   two-finger drag   tilt
+ *   one finger          pan, anchored to the point grabbed
+ *   double-tap + slide  zoom, anchored at the tap — the one-handed gesture
+ *   two-finger pinch    zoom, anchored between the fingers
+ *   two-finger twist    rotate
+ *   two-finger drag     tilt
  *
  * Tilt is the one a phone otherwise has no way to reach, and an x-ray of a
  * station complex is unreadable from directly overhead.
@@ -22,6 +23,29 @@ import type {OrbitCamera} from './camera.ts';
 
 const ORBIT_SPEED = 0.006;
 const WHEEL_SPEED = 0.0016;
+
+/**
+ * Double-tap then slide to zoom: how long after a tap a second one counts, and
+ * how far the finger may have wandered in between.
+ *
+ * 300 ms is the usual double-tap window. The slop is generous because a thumb
+ * lands in a slightly different place each time and the two taps are meant to
+ * feel like one gesture.
+ */
+const DOUBLE_TAP_MS = 300;
+const DOUBLE_TAP_SLOP_PX = 40;
+/** A tap is a touch that neither lasted nor travelled. */
+const TAP_MAX_MS = 250;
+const TAP_MAX_TRAVEL_PX = 12;
+
+/**
+ * Radians — well, e-folds — of zoom per pixel of vertical slide.
+ *
+ * Dragging **down** zooms in, matching the mapping Google Maps uses for the
+ * same gesture: the finger pulls the ground towards you. One constant to flip
+ * if that ever feels wrong.
+ */
+const DOUBLE_TAP_ZOOM_SPEED = 0.006;
 
 /**
  * Radians of tilt per pixel of two-finger vertical drag. Slower than mouse
@@ -40,7 +64,22 @@ export class Controls {
   private lastCentroid: Pointer | null = null;
   private lastSpread = 0;
   private lastAngle = 0;
-  private gesture: 'none' | 'drag' | 'multi' = 'none';
+  private gesture: 'none' | 'drag' | 'multi' | 'tap-zoom' = 'none';
+
+  /** When and where the last tap ended, for spotting a double tap. */
+  private lastTapAt = 0;
+  private lastTapX = 0;
+  private lastTapY = 0;
+  /** When and where the current touch went down, for deciding if it was a tap. */
+  private downAt = 0;
+  private downX = 0;
+  private downY = 0;
+  /** State of a double-tap slide in progress. */
+  private tapZoom: {
+    startY: number;
+    startDistance: number;
+    anchor: [number, number, number] | null;
+  } | null = null;
   /** World point held under the cursor for the duration of a drag. */
   private grab: [number, number, number] | null = null;
 
@@ -80,6 +119,37 @@ export class Controls {
   private readonly onDown = (e: PointerEvent) => {
     this.canvas.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+
+    const now = performance.now();
+    this.downAt = now;
+    this.downX = e.clientX;
+    this.downY = e.clientY;
+
+    // Double tap and slide, the one-handed zoom every map application has.
+    // Touch only: a mouse already has the wheel, and a double click that
+    // suddenly zoomed on the next mouse move would be a nasty surprise.
+    const isDoubleTap =
+      e.pointerType === 'touch' &&
+      this.pointers.size === 1 &&
+      now - this.lastTapAt < DOUBLE_TAP_MS &&
+      Math.hypot(e.clientX - this.lastTapX, e.clientY - this.lastTapY) <
+        DOUBLE_TAP_SLOP_PX;
+
+    if (isDoubleTap) {
+      this.gesture = 'tap-zoom';
+      this.tapZoom = {
+        startY: e.clientY,
+        startDistance: this.camera.desired.distance,
+        // Anchored where the tap landed, exactly as the wheel anchors at the
+        // cursor, so the thing being zoomed towards stays under the finger.
+        anchor: this.groundAt(e.clientX, e.clientY),
+      };
+      // Consumed: a third tap starts over rather than re-triggering.
+      this.lastTapAt = 0;
+      this.lastCentroid = this.centroid();
+      return;
+    }
+
     this.gesture = this.pointers.size >= 2 ? 'multi' : 'drag';
     this.lastCentroid = this.centroid();
     const s = this.spreadAndAngle();
@@ -89,7 +159,23 @@ export class Controls {
   };
 
   private readonly onUp = (e: PointerEvent) => {
+    // A tap is a touch that neither lasted long nor travelled far. Only those
+    // arm the double tap, so letting go at the end of a pan cannot start one.
+    const now = performance.now();
+    if (
+      e.pointerType === 'touch' &&
+      this.gesture !== 'tap-zoom' &&
+      now - this.downAt < TAP_MAX_MS &&
+      Math.hypot(e.clientX - this.downX, e.clientY - this.downY) <
+        TAP_MAX_TRAVEL_PX
+    ) {
+      this.lastTapAt = now;
+      this.lastTapX = e.clientX;
+      this.lastTapY = e.clientY;
+    }
+
     this.pointers.delete(e.pointerId);
+    this.tapZoom = null;
     if (this.pointers.size === 0) {
       this.gesture = 'none';
       this.lastCentroid = null;
@@ -171,6 +257,21 @@ export class Controls {
     const dy = centroid.y - prev.y;
 
     const d = this.camera.desired;
+
+    if (this.gesture === 'tap-zoom' && this.tapZoom) {
+      const {startY, startDistance, anchor} = this.tapZoom;
+      const before = d.distance;
+      d.distance =
+        startDistance * Math.exp((e.clientY - startY) * DOUBLE_TAP_ZOOM_SPEED);
+      this.camera.clamp(d);
+      if (anchor) {
+        const ratio = d.distance / before;
+        d.targetX = anchor[0] + (d.targetX - anchor[0]) * ratio;
+        d.targetZ = anchor[2] + (d.targetZ - anchor[2]) * ratio;
+      }
+      this.lastCentroid = centroid;
+      return;
+    }
 
     if (this.pointers.size >= 2) {
       // Two fingers carry the three gestures a mouse gets from wheel and

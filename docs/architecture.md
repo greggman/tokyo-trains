@@ -742,6 +742,13 @@ of each tick fighting wherever the spring happens to be.
 the grabbed point), two-finger pinch zooms (anchored between the fingers, exactly as the wheel
 anchors at the cursor), two-finger twist rotates, and two-finger vertical drag tilts.
 
+**Double tap and slide** is the one-handed zoom, and it is a distinct gesture from a pan rather than
+a mode: the first touch must be a genuine *tap* — under 250 ms and under 12 px of travel — so
+letting go at the end of a pan cannot arm it, and the second touch must land within 300 ms and 40 px
+of the first. It is touch-only. A mouse already has the wheel, and a double click that started
+zooming on the next mouse move would be a nasty surprise. Like the wheel and the pinch, it anchors
+at the point touched.
+
 Panning stays on one finger so it cannot fight the two-finger gestures — an earlier version panned
 from the two-finger centroid as well, which made every pinch drift. Tilt was missing entirely:
 there was no way to change pitch on a phone, and an x-ray of a station complex is unreadable from
