@@ -92,6 +92,13 @@ export class Controls {
     canvas.addEventListener('pointerup', this.onUp);
     canvas.addEventListener('pointercancel', this.onUp);
     canvas.addEventListener('wheel', this.onWheel, {passive: false});
+    // Touch events as well as pointer events, purely to suppress iOS Safari's
+    // selection loupe. `touch-action: none` stops the page zooming and
+    // `user-select: none` stops the selection, but the magnifier is raised from
+    // the raw touch stream and only a preventDefault there will stop it.
+    // Non-passive, or preventDefault is ignored.
+    canvas.addEventListener('touchstart', this.onTouch, {passive: false});
+    canvas.addEventListener('touchmove', this.onTouch, {passive: false});
     canvas.addEventListener('contextmenu', e => e.preventDefault());
   }
 
@@ -116,6 +123,17 @@ export class Controls {
     return {spread: Math.hypot(dx, dy), angle: Math.atan2(dy, dx)};
   }
 
+  /**
+   * Suppress the browser's own handling while a double-tap zoom is running.
+   *
+   * Pointer events drive the gesture; this exists only because the loupe is not
+   * reachable from them. Deliberately narrow — preventing every touchstart on
+   * the canvas would also work but would suppress far more than intended.
+   */
+  private readonly onTouch = (e: TouchEvent) => {
+    if (this.gesture === 'tap-zoom') e.preventDefault();
+  };
+
   private readonly onDown = (e: PointerEvent) => {
     this.canvas.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
@@ -136,6 +154,10 @@ export class Controls {
         DOUBLE_TAP_SLOP_PX;
 
     if (isDoubleTap) {
+      // Suppress the browser's own double-tap behaviour — selecting a word,
+      // and on iOS a page zoom. `touch-action: none` on the canvas stops the
+      // zoom, but not the selection, and the selection is what you notice.
+      e.preventDefault();
       this.gesture = 'tap-zoom';
       this.tapZoom = {
         startY: e.clientY,

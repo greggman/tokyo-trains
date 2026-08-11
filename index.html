@@ -19,6 +19,19 @@
       }
       html,
       body {
+        /*
+         * A double tap is a zoom gesture here, and a browser's answer to a
+         * double tap is to select a word — so without this the map selects the
+         * legend, the clock, or whatever text is nearest every time you zoom.
+         *
+         * The -webkit- forms are not redundant: iOS Safari still needs them,
+         * and it is the platform where this gesture matters most.
+         */
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        /* Removes the grey flash Chrome and Safari paint on a tapped element. */
+        -webkit-tap-highlight-color: transparent;
         margin: 0;
         height: 100%;
         background: var(--bg);
@@ -478,6 +491,28 @@
         border-radius: 4px;
         padding: 1px 7px;
         cursor: pointer;
+      }
+      /*
+       * Everything, not just the root.
+       *
+       * `user-select` inherits, but iOS Safari applies its own selection
+       * behaviour per element, and the magnifying loupe a double tap raises
+       * comes back if any element in the tree still allows selection.
+       */
+      *,
+      *::before,
+      *::after {
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+      }
+
+      /* Form controls must stay selectable: the date field is typed into. */
+      input,
+      select,
+      textarea {
+        user-select: auto;
+        -webkit-user-select: auto;
       }
       .places select {
         font: inherit;

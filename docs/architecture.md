@@ -742,6 +742,13 @@ of each tick fighting wherever the spring happens to be.
 the grabbed point), two-finger pinch zooms (anchored between the fingers, exactly as the wheel
 anchors at the cursor), two-finger twist rotates, and two-finger vertical drag tilts.
 
+Three separate things suppress the browser's own response to that double tap, and all three are
+needed: `touch-action: none` stops the page zooming, `user-select: none` on **every** element stops
+the word selection — it inherits, but iOS applies selection per element and the loupe returns if
+anything in the tree still allows it — and a `preventDefault` on the raw `touchstart`/`touchmove`
+stops the magnifying loupe, which is raised from the touch stream and is not reachable from pointer
+events at all.
+
 **Double tap and slide** is the one-handed zoom, and it is a distinct gesture from a pan rather than
 a mode: the first touch must be a genuine *tap* — under 250 ms and under 12 px of travel — so
 letting go at the end of a pan cannot arm it, and the second touch must land within 300 ms and 40 px
