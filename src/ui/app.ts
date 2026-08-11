@@ -23,6 +23,20 @@ export interface ClockState {
 
 const RATES = [1, 10, 60, 600];
 
+/**
+ * The disclosure chevron, drawn rather than typed.
+ *
+ * '▸' at the size this needs to be renders as a few pixels of ink and is
+ * effectively invisible. A stroked path stays legible, and rotating it is a
+ * clearer state change than swapping one glyph for another.
+ */
+const TWISTY =
+  '<span class="twisty" aria-hidden="true">' +
+  '<svg viewBox="0 0 16 16" width="16" height="16">' +
+  '<path d="M6 3.5 L11 8 L6 12.5" fill="none" stroke="currentColor" ' +
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '</svg></span>';
+
 export interface LegendEntry {
   /** Romanised name. Falls back to the Japanese one where none is published. */
   label: string;
@@ -84,7 +98,7 @@ export class AppUi {
       </div>
       <details class="panel legend">
         <summary class="legend-head">
-          <span>Lines</span><span class="legend-count"></span>
+          ${TWISTY}<span>Lines</span><span class="legend-count"></span>
         </summary>
         <div class="entries"></div>
       </details>
@@ -374,8 +388,7 @@ export class AppUi {
 
       const summary = document.createElement('summary');
       summary.innerHTML =
-        '<span class="twisty" aria-hidden="true"></span>' +
-        '<span class="op-name"></span><span class="op-count"></span>';
+        TWISTY + '<span class="op-name"></span><span class="op-count"></span>';
 
       /*
        * The twisty is the only thing that expands the company. Clicking the
