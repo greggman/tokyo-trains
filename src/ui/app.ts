@@ -78,7 +78,7 @@ export class AppUi {
         <div class="count"></div>
       </div>
       <div class="panel places">
-        <button class="focus-complex">Shinjuku complex</button>
+        <span class="complexes"></span>
         <button class="focus-network">Whole network</button>
         <button class="about" title="What this map gets wrong">?</button>
       </div>
@@ -201,10 +201,30 @@ export class AppUi {
   }
 
   /** Wire the two framing shortcuts. Search and a full selector arrive in M5. */
-  onFocus(complex: () => void, network: () => void): void {
-    document
-      .querySelector('.focus-complex')
-      ?.addEventListener('click', complex);
+  /**
+   * One button per modelled complex, named in the current language.
+   *
+   * Built from the loaded assets rather than hard-coded, so adding a complex is
+   * a data change: author it in complexes.json, build it, list it in main.ts.
+   */
+  setComplexButtons(
+    titles: Array<{ja: string; en: string}>,
+    onFocus: (index: number) => void,
+  ): void {
+    const host = document.querySelector('.places .complexes');
+    if (!host) return;
+    host.innerHTML = '';
+    titles.forEach((title, index) => {
+      const button = document.createElement('button');
+      button.className = 'focus-complex';
+      this.named.push({el: button, ja: title.ja, en: title.en});
+      button.textContent = nameIn(this.language, title.ja, title.en);
+      button.addEventListener('click', () => onFocus(index));
+      host.appendChild(button);
+    });
+  }
+
+  onFocus(network: () => void): void {
     document
       .querySelector('.focus-network')
       ?.addEventListener('click', network);
@@ -295,7 +315,11 @@ export class AppUi {
     const companyRows: Array<{operator: string; row: HTMLElement}> = [];
     // Switching language rewrites these in place. Rebuilding the panel would be
     // simpler and would throw away every open disclosure and every tick.
-    this.named = [];
+    //
+    // Only the legend's own entries are dropped: the complex buttons register
+    // here too, and clearing the lot would silently stop translating them the
+    // next time the legend is rebuilt.
+    this.named = this.named.filter(entry => !host.contains(entry.el));
     const noteHost = document.createElement('div');
     noteHost.className = 'filter-note';
     noteHost.style.display = 'none';

@@ -30,6 +30,11 @@ export const COMPLEXES: ComplexBbox[] = [
     bbox: [35.6835, 139.6935, 35.6975, 139.7095],
     note: 'Seibu-Shinjuku (N) to Busta (S), west exit to Shinjuku-sanchome (E)',
   },
+  {
+    id: 'shibuya',
+    bbox: [35.654, 139.6975, 35.662, 139.706],
+    note: 'Keio Inokashira (W) to Hikarie (E), Miyamasuzaka (N) to Stream (S)',
+  },
 ];
 
 /**

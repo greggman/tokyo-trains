@@ -13,115 +13,186 @@
   "complexes": [
     {
       "id": "shinjuku",
-      "title": {"ja": "新宿駅", "en": "Shinjuku Station"},
-      "center": [35.6896, 139.7006],
-      "bbox": [35.6835, 139.6935, 35.6975, 139.7095],
+      "title": {
+        "ja": "新宿駅",
+        "en": "Shinjuku Station"
+      },
+      "center": [
+        35.6896,
+        139.7006
+      ],
+      "bbox": [
+        35.6835,
+        139.6935,
+        35.6975,
+        139.7095
+      ],
       "subAreas": [
         {
           "id": "jr",
           "operator": "JR East",
           "kind": "station",
-          "osmStopArea": ["新宿"],
-          "osmOperator": ["東日本旅客鉄道", "東日本旅客鉄道;JR東日本"],
-          "stations": ["odpt.Station:JR-East.Yamanote.Shinjuku"],
+          "osmStopArea": [
+            "新宿"
+          ],
+          "osmOperator": [
+            "東日本旅客鉄道",
+            "東日本旅客鉄道;JR東日本"
+          ],
+          "stations": [
+            "odpt.Station:JR-East.Yamanote.Shinjuku"
+          ],
           "note": "Platforms 1-16: Yamanote, Chuo Rapid, Chuo-Sobu, Saikyo, Shonan-Shinjuku"
         },
         {
           "id": "odakyu",
           "operator": "Odakyu",
           "kind": "station",
-          "osmStopArea": ["新宿"],
-          "osmOperator": ["小田急電鉄"],
-          "stations": ["odpt.Station:Odakyu.Odawara.Shinjuku"],
+          "osmStopArea": [
+            "新宿"
+          ],
+          "osmOperator": [
+            "小田急電鉄"
+          ],
+          "stations": [
+            "odpt.Station:Odakyu.Odawara.Shinjuku"
+          ],
           "note": "Terminal. Two stacked platform decks: ground (level 0/1) and basement (level -1)"
         },
         {
           "id": "keio",
           "operator": "Keio",
           "kind": "station",
-          "osmStopArea": ["新宿"],
-          "osmOperator": ["京王電鉄"],
-          "stations": ["odpt.Station:Keio.Keio.Shinjuku"],
+          "osmStopArea": [
+            "新宿"
+          ],
+          "osmOperator": [
+            "京王電鉄"
+          ],
+          "stations": [
+            "odpt.Station:Keio.Keio.Shinjuku"
+          ],
           "note": "Terminal, underground west side, OSM levels -2/-3"
         },
         {
           "id": "keio-new",
           "operator": "Keio",
           "kind": "station",
-          "osmStopArea": ["新宿 (都営地下鉄新宿線-京王新線)"],
-          "stations": ["odpt.Station:Keio.KeioNew.Shinjuku"],
+          "osmStopArea": [
+            "新宿 (都営地下鉄新宿線-京王新線)"
+          ],
+          "stations": [
+            "odpt.Station:Keio.KeioNew.Shinjuku"
+          ],
           "note": "新線新宿. Separate deeper platforms at OSM level -5; through-runs onto Toei Shinjuku"
         },
         {
           "id": "toei-shinjuku",
           "operator": "Toei",
           "kind": "station",
-          "osmStopArea": ["新宿 (都営地下鉄新宿線-京王新線)"],
-          "stations": ["odpt.Station:Toei.Shinjuku.Shinjuku"],
+          "osmStopArea": [
+            "新宿 (都営地下鉄新宿線-京王新線)"
+          ],
+          "stations": [
+            "odpt.Station:Toei.Shinjuku.Shinjuku"
+          ],
           "note": "S-01. Physically shares the Keio New Line platforms"
         },
         {
           "id": "metro-marunouchi",
           "operator": "Tokyo Metro",
           "kind": "station",
-          "osmStopArea": ["新宿 (東京メトロ丸ノ内線)"],
-          "stations": ["odpt.Station:TokyoMetro.Marunouchi.Shinjuku"],
+          "osmStopArea": [
+            "新宿 (東京メトロ丸ノ内線)"
+          ],
+          "stations": [
+            "odpt.Station:TokyoMetro.Marunouchi.Shinjuku"
+          ],
           "note": "M-08"
         },
         {
           "id": "toei-oedo",
           "operator": "Toei",
           "kind": "station",
-          "osmStopArea": ["新宿 (都営地下鉄大江戸線)"],
-          "stations": ["odpt.Station:Toei.Oedo.Shinjuku"],
+          "osmStopArea": [
+            "新宿 (都営地下鉄大江戸線)"
+          ],
+          "stations": [
+            "odpt.Station:Toei.Oedo.Shinjuku"
+          ],
           "note": "E-27. Deepest in the complex, OSM level -7"
         },
         {
           "id": "toei-oedo-nishiguchi",
           "operator": "Toei",
           "kind": "station",
-          "osmStopArea": ["新宿西口 (都営地下鉄大江戸線)"],
-          "stations": ["odpt.Station:Toei.Oedo.ShinjukuNishiguchi"],
+          "osmStopArea": [
+            "新宿西口 (都営地下鉄大江戸線)"
+          ],
+          "stations": [
+            "odpt.Station:Toei.Oedo.ShinjukuNishiguchi"
+          ],
           "note": "E-01. A SECOND, separately named Oedo station in the same complex, ~540 m from E-27"
         },
         {
           "id": "seibu",
           "operator": "Seibu",
           "kind": "station",
-          "osmStopArea": ["西武新宿"],
-          "osmOperator": ["西武鉄道"],
-          "stations": ["odpt.Station:Seibu.SeibuShinjuku.SeibuShinjuku"],
+          "osmStopArea": [
+            "西武新宿"
+          ],
+          "osmOperator": [
+            "西武鉄道"
+          ],
+          "stations": [
+            "odpt.Station:Seibu.SeibuShinjuku.SeibuShinjuku"
+          ],
           "note": "Joined to the rest only via 新宿サブナード"
         },
         {
           "id": "sanchome-marunouchi",
           "operator": "Tokyo Metro",
           "kind": "station",
-          "osmStopArea": ["新宿三丁目 (東京メトロ丸ノ内線)"],
-          "stations": ["odpt.Station:TokyoMetro.Marunouchi.ShinjukuSanchome"],
+          "osmStopArea": [
+            "新宿三丁目 (東京メトロ丸ノ内線)"
+          ],
+          "stations": [
+            "odpt.Station:TokyoMetro.Marunouchi.ShinjukuSanchome"
+          ],
           "note": "M-09"
         },
         {
           "id": "sanchome-fukutoshin",
           "operator": "Tokyo Metro",
           "kind": "station",
-          "osmStopArea": ["新宿三丁目 (東京メトロ副都心線)"],
-          "stations": ["odpt.Station:TokyoMetro.Fukutoshin.ShinjukuSanchome"],
+          "osmStopArea": [
+            "新宿三丁目 (東京メトロ副都心線)"
+          ],
+          "stations": [
+            "odpt.Station:TokyoMetro.Fukutoshin.ShinjukuSanchome"
+          ],
           "note": "F-13"
         },
         {
           "id": "sanchome-shinjuku",
           "operator": "Toei",
           "kind": "station",
-          "osmStopArea": ["新宿三丁目 (都営地下鉄新宿線)"],
-          "stations": ["odpt.Station:Toei.Shinjuku.ShinjukuSanchome"],
+          "osmStopArea": [
+            "新宿三丁目 (都営地下鉄新宿線)"
+          ],
+          "stations": [
+            "odpt.Station:Toei.Shinjuku.ShinjukuSanchome"
+          ],
           "note": "S-02"
         },
         {
           "id": "busta",
           "operator": "-",
           "kind": "terminal",
-          "osmStopArea": ["バスタ新宿", "新宿駅西口バス乗り場"],
+          "osmStopArea": [
+            "バスタ新宿",
+            "新宿駅西口バス乗り場"
+          ],
           "stations": [],
           "note": "Busta Shinjuku at the New South exit, plus the west exit bus terminal"
         },
@@ -142,6 +213,112 @@
         {
           "id": "tochomae",
           "reason": "Oedo E-28. Not underground-connected to Shinjuku despite being closer than Shinjuku-sanchome."
+        }
+      ]
+    },
+    {
+      "id": "shibuya",
+      "title": {
+        "ja": "渋谷駅",
+        "en": "Shibuya Station"
+      },
+      "center": [
+        35.658,
+        139.7016
+      ],
+      "bbox": [
+        35.654,
+        139.6975,
+        35.662,
+        139.706
+      ],
+      "$comment": [
+        "Shibuya is a stack, where Shinjuku is a sprawl. Two of its five railways do",
+        "not have platforms of their own at all: Hanzomon and Tokyu Den-en-toshi",
+        "share one island, and Fukutoshin and Tokyu Toyoko share another 27 m down,",
+        "each pair running through as a single service. So the sub-areas here are",
+        "keyed on the platform, not the operator - splitting them by company would",
+        "invent a boundary that does not exist in the building.",
+        "",
+        "The vertical range is the point of the place: Ginza Line at level 3, on a",
+        "viaduct above the JR tracks, down to Fukutoshin at level -5. Roughly 40 m",
+        "of station, one above the other."
+      ],
+      "subAreas": [
+        {
+          "id": "jr",
+          "operator": "JR East",
+          "kind": "station",
+          "osmStopArea": [
+            "渋谷"
+          ],
+          "osmOperator": [
+            "東日本旅客鉄道",
+            "東日本旅客鉄道;JR東日本"
+          ],
+          "note": "Yamanote plus Saikyo and Shonan-Shinjuku, all elevated at OSM level 2 since the 2020 realignment brought them alongside each other"
+        },
+        {
+          "id": "metro-ginza",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "渋谷 (東京メトロ銀座線)"
+          ],
+          "note": "G-01. The terminus, on a viaduct at OSM level 3 - above the JR platforms, which is the wrong way round for a subway and the reason people remember it"
+        },
+        {
+          "id": "hanzomon-denentoshi",
+          "operator": "Tokyo Metro / Tokyu",
+          "kind": "station",
+          "osmStopArea": [
+            "渋谷 (東京メトロ半蔵門線·東急田園都市線）"
+          ],
+          "note": "Z-01 and DT01 on shared island platforms at OSM level -3. One platform, two companies, through services in both directions"
+        },
+        {
+          "id": "fukutoshin-toyoko",
+          "operator": "Tokyo Metro / Tokyu",
+          "kind": "station",
+          "osmStopArea": [
+            "渋谷 (東京メトロ副都心線・東急東横線)"
+          ],
+          "note": "F-16 and TY01 on shared platforms at OSM level -5, the deepest thing here. The Toyoko Line was moved down to join Fukutoshin in 2013"
+        },
+        {
+          "id": "keio-inokashira",
+          "operator": "Keio",
+          "kind": "station",
+          "osmStopArea": [
+            "渋谷 (京王電鉄井の頭線)"
+          ],
+          "note": "IN01, the terminus, elevated on the west side above the Mark City concourse"
+        },
+        {
+          "id": "bus",
+          "operator": "several",
+          "kind": "terminal",
+          "osmStopArea": [
+            "渋谷駅前(西口)",
+            "渋谷駅前(東口)"
+          ],
+          "note": "The east and west bus terminals, both reached without leaving the station"
+        },
+        {
+          "id": "concourse",
+          "operator": "shared",
+          "kind": "passage",
+          "note": "Everything else: Shibuya Mark City, the Hachiko and Miyamasuzaka concourses, Shibuya Stream and Scramble Square, and the passages tying five levels together"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "shinsen",
+          "reason": "Keio Inokashira 神泉. One stop west and not walkable from Shibuya underground."
+        },
+        {
+          "id": "omote-sando",
+          "reason": "Ginza, Hanzomon and Chiyoda 表参道. A well-known interchange with Shibuya by train, but a 1 km walk on the street between them."
         }
       ]
     }

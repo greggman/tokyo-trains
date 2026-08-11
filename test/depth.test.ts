@@ -16,7 +16,9 @@ import {lineKey, matchDepthHints} from '../tools/lib/track-depth.ts';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TIMETABLES = join(ROOT, 'assets', 'timetables.stn');
 const COMPLEX = join(ROOT, 'assets', 'complex-shinjuku.stn');
-const ready = existsSync(TIMETABLES) && existsSync(COMPLEX);
+const SHIBUYA = join(ROOT, 'assets', 'complex-shibuya.stn');
+const ready =
+  existsSync(TIMETABLES) && existsSync(COMPLEX) && existsSync(SHIBUYA);
 
 describe('line-name normalisation', () => {
   test('the same line survives either source spelling', () => {
@@ -175,11 +177,11 @@ describe(
         }
       }
 
-      // Depth comes from OSM, and OSM has been fetched for one complex. Overpass
-      // returns whole relations, so neighbouring stations on the same line come
-      // along too and legitimately get real levels — but the overwhelming
-      // majority of a 147-line network must still be at ground level, or
-      // something is inventing depth.
+      // Depth comes from OSM, and OSM has been fetched for the modelled
+      // complexes only. Overpass returns whole relations, so neighbouring
+      // stations on the same line come along too and legitimately get real
+      // levels — but the overwhelming majority of a 147-line network must still
+      // be at ground level, or something is inventing depth.
       assert.ok(
         below / total < 0.05,
         `${((below / total) * 100).toFixed(1)}% of stops are underground; ` +
@@ -190,13 +192,92 @@ describe(
       // Every line that went below ground must be one OSM actually mapped.
       for (const label of linesWithDepth) {
         assert.ok(
-          /大江戸|丸ノ内|新宿線|京王|副都心|小田原/.test(label),
+          /大江戸|丸ノ内|新宿線|京王|副都心|小田原|半蔵門|銀座|東横|田園都市/.test(
+            label,
+          ),
           `${label} got a depth with no mapped complex to justify it`,
         );
       }
 
       // Nothing deeper than the deepest thing in Tokyo, by a wide margin.
       assert.ok(deepest > -60, `something reached ${deepest.toFixed(1)} m`);
+    });
+  },
+);
+
+/**
+ * Shibuya is a stack, and the stack is the point of modelling it.
+ *
+ * Two of its railways have no platforms of their own — Hanzomon shares with
+ * Tokyu Den-en-toshi, Fukutoshin with Tokyu Toyoko — so if the depths of a pair
+ * ever disagree, one of them is standing in mid-air next to a platform it is
+ * supposed to be berthed at.
+ */
+describe(
+  'Shibuya, top to bottom',
+  {skip: ready ? false : 'assets not built'},
+  () => {
+    const load = async (path: string) => {
+      const buf = await readFile(path);
+      return buf.buffer.slice(
+        buf.byteOffset,
+        buf.byteOffset + buf.byteLength,
+      ) as ArrayBuffer;
+    };
+
+    test('every line arrives at the level it actually serves', async () => {
+      const network = new Network(
+        parseStn<TimetableManifest>(await load(TIMETABLES)),
+      );
+      const out = {x: 0, y: 0, z: 0};
+      const heightOf = (label: string) => {
+        const index = network.manifest.railways.findIndex(
+          r => r.label === label,
+        );
+        assert.ok(index >= 0, `${label} is missing`);
+        const stop = network.manifest.railways[index]!.stations.find(
+          s => s.title === '渋谷',
+        );
+        assert.ok(stop, `${label} does not call at 渋谷`);
+        network.sampleAt(index, stop.arc, out);
+        return out.y;
+      };
+
+      // Ginza is the one people remember: a subway on a viaduct above the JR
+      // tracks. If it ever comes out negative the elevated end of the stack has
+      // been lost to a tunnel hint from further along the line.
+      assert.ok(
+        heightOf('3号線銀座線') > 8,
+        'Ginza should be elevated at Shibuya',
+      );
+      assert.ok(
+        heightOf('山手線') > 5,
+        'Yamanote should be elevated at Shibuya',
+      );
+      assert.ok(heightOf('井の頭線') > 5, 'Inokashira should be elevated');
+
+      // Shared platforms, so these must agree to within a metre.
+      const pairs: Array<[string, string]> = [
+        ['11号線半蔵門線', '田園都市線'],
+        ['13号線副都心線', '東横線'],
+      ];
+      for (const [a, b] of pairs) {
+        const ya = heightOf(a);
+        const yb = heightOf(b);
+        assert.ok(
+          Math.abs(ya - yb) < 1,
+          `${a} at ${ya.toFixed(1)} m and ${b} at ${yb.toFixed(1)} m share a ` +
+            'platform and cannot be at different depths',
+        );
+        assert.ok(
+          ya < -10,
+          `${a} should be well underground, not ${ya.toFixed(1)}`,
+        );
+      }
+
+      // And the whole stack should span something like the 40 m it really does.
+      const spread = heightOf('3号線銀座線') - heightOf('13号線副都心線');
+      assert.ok(spread > 35, `Shibuya spans only ${spread.toFixed(1)} m`);
     });
   },
 );

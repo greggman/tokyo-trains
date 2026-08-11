@@ -170,6 +170,14 @@ const XRAY_STYLE: Record<
   },
 };
 
+/**
+ * Complexes to load, in the order they appear in the UI.
+ *
+ * Each is an authored model with its own bbox and sub-areas; see
+ * data/curated/complexes.json.
+ */
+const COMPLEXES = ['shinjuku', 'shibuya'];
+
 interface ComplexManifest {
   kind: 'complex';
   id: string;
@@ -228,6 +236,55 @@ function buildComplexGeometry(file: {
     partColors,
     partParams,
   };
+}
+
+/**
+ * Concatenate several complexes into the buffers the renderer draws in one call.
+ *
+ * They are kilometres apart, so there is nothing to gain from culling one while
+ * looking at another — and a single instanced draw over all of them costs one
+ * call rather than one per complex. Segment and part indices are rebased as
+ * they are appended, which is the only thing that makes this more than a splice.
+ */
+function mergeComplexGeometry(pieces: ComplexGeometry[]): ComplexGeometry {
+  if (pieces.length === 1) return pieces[0]!;
+
+  // Sized up front and filled with `set`. The obvious `push(...piece.points)`
+  // overflows the call stack — Shinjuku alone is 200k floats, and spread passes
+  // every one as an argument.
+  const totalPoints = pieces.reduce((n, p) => n + p.points.length, 0);
+  const totalSegments = pieces.reduce((n, p) => n + p.segments.length, 0);
+  const totalParts = pieces.reduce((n, p) => n + p.parts.length, 0);
+
+  const points = new Float32Array(totalPoints) as F32;
+  const segments = new Uint32Array(totalSegments) as U32;
+  const segmentPart = new Uint32Array(totalSegments) as U32;
+  const partColors = new Float32Array(totalParts * 4) as F32;
+  const partParams = new Float32Array(totalParts * 4) as F32;
+  const parts: ComplexPart[] = [];
+
+  let pointAt = 0;
+  let segmentAt = 0;
+  for (const piece of pieces) {
+    const pointBase = pointAt / 3;
+    const partBase = parts.length;
+
+    points.set(piece.points, pointAt);
+    for (let i = 0; i < piece.segments.length; i++) {
+      segments[segmentAt + i] = piece.segments[i]! + pointBase;
+      segmentPart[segmentAt + i] = piece.segmentPart[i]! + partBase;
+    }
+    partColors.set(piece.partColors, partBase * 4);
+    partParams.set(piece.partParams, partBase * 4);
+    for (const part of piece.parts) {
+      parts.push({...part, segmentOffset: part.segmentOffset + segmentAt});
+    }
+
+    pointAt += piece.points.length;
+    segmentAt += piece.segments.length;
+  }
+
+  return {points, segments, segmentPart, parts, partColors, partParams};
 }
 
 function fail(message: string): never {
@@ -404,13 +461,15 @@ async function main(): Promise<void> {
     );
   }
 
-  const [basemapFile, timetableFile, complexFile] = await Promise.all([
+  const [basemapFile, timetableFile, ...complexFiles] = await Promise.all([
     // Document-relative, not root-relative: GitHub Pages serves a project site
     // from /<repo>/, so a leading slash would look for the assets at the domain
     // root and 404. Relative paths work at any base.
     loadStn<BasemapManifest>('./assets/basemap.stn'),
     loadStn<TimetableManifest>('./assets/timetables.stn'),
-    loadStn<ComplexManifest>('./assets/complex-shinjuku.stn'),
+    ...COMPLEXES.map(id =>
+      loadStn<ComplexManifest>(`./assets/complex-${id}.stn`),
+    ),
   ]);
 
   const network = new Network(timetableFile);
@@ -431,7 +490,9 @@ async function main(): Promise<void> {
   );
 
   renderer.setLines(geometry);
-  renderer.setComplex(buildComplexGeometry(complexFile));
+  renderer.setComplex(
+    mergeComplexGeometry(complexFiles.map(buildComplexGeometry)),
+  );
   renderer.initTrains(network.trainCount);
   renderer.initCars(MAX_CARS);
 
@@ -473,15 +534,15 @@ async function main(): Promise<void> {
     document.querySelector<HTMLElement>('#labels')!,
   );
   labels.setAreas(stationAreas);
-  {
-    const [minX, , minZ, maxX, , maxZ] = complexFile.manifest.bounds;
-    labels.setComplex(complexFile.manifest.memberStations, {
-      minX,
-      maxX,
-      minZ,
-      maxZ,
-    });
-  }
+  labels.setComplexes(
+    complexFiles.map(file => {
+      const [minX, , minZ, maxX, , maxZ] = file.manifest.bounds;
+      return {
+        members: file.manifest.memberStations,
+        bounds: {minX, maxX, minZ, maxZ},
+      };
+    }),
+  );
   labels.refreshObstacles();
   window.addEventListener('resize', () => labels.refreshObstacles());
   // A disclosure opening or closing resizes the legend, and the legend is by far
@@ -518,7 +579,7 @@ async function main(): Promise<void> {
     [
       ...timetableFile.manifest.attribution,
       ...basemapFile.manifest.attribution,
-      ...complexFile.manifest.attribution,
+      ...new Set(complexFiles.flatMap(f => f.manifest.attribution)),
     ],
     styles => renderer.setHighlightedStyles(styles),
     visible => applyLineFilter(visible),
@@ -545,34 +606,36 @@ async function main(): Promise<void> {
   });
   new Controls(canvas, camera);
 
-  const complexCenter = geoToEnu(
-    complexFile.manifest.center[0],
-    complexFile.manifest.center[1],
-  );
-  ui.onFocus(
-    () => {
+  ui.setComplexButtons(
+    complexFiles.map(file => ({
+      ja: file.manifest.title.ja,
+      en: file.manifest.title.en,
+    })),
+    (index: number) => {
+      const file = complexFiles[index]!;
+      const centre = geoToEnu(file.manifest.center[0], file.manifest.center[1]);
       // Only `desired` is set; the spring in camera.ts does the flight, which is
       // why this and a user drag feel like the same mechanism.
       Object.assign(camera.desired, {
-        targetX: complexCenter.x,
+        targetX: centre.x,
         targetY: -12,
-        targetZ: complexCenter.z,
+        targetZ: centre.z,
         // Low pitch on purpose: the point of an x-ray is the vertical stack, and
         // from above a ten-level complex collapses into one busy plan view.
         distance: 780,
         pitch: 0.26,
       });
     },
-    () => {
-      Object.assign(camera.desired, {
-        targetX: 0,
-        targetY: 0,
-        targetZ: 0,
-        distance: 42_000,
-        pitch: 1.15,
-      });
-    },
   );
+  ui.onFocus(() => {
+    Object.assign(camera.desired, {
+      targetX: 0,
+      targetY: 0,
+      targetZ: 0,
+      distance: 42_000,
+      pitch: 1.15,
+    });
+  });
 
   // --- Frame loop ------------------------------------------------------------
   const instanceData: F32 = new Float32Array(network.trainCount * 8);
@@ -700,6 +763,7 @@ async function main(): Promise<void> {
         trackOnlyLines: timetableFile.manifest.railways.filter(
           r => !r.hasService,
         ).length,
+        complexes: complexFiles.length,
       }),
     );
   disclaimer();

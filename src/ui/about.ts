@@ -80,6 +80,7 @@ export function caveats(counts: {
   syntheticLines: number;
   totalLines: number;
   trackOnlyLines: number;
+  complexes: number;
 }): Caveat[] {
   return [
     {
@@ -102,11 +103,12 @@ export function caveats(counts: {
     {
       title: 'Depth is only known where a station is mapped.',
       detail:
-        'Shinjuku is the one complex modelled inside, so trains dive to the ' +
-        'right platform there and run at the surface everywhere else — that is ' +
-        'the only place anyone has recorded how deep the track goes. Heights ' +
-        'are true to scale, but the levels are only as accurate as OSM says ' +
-        'they are, and one level is assumed to be one fixed depth.',
+        `Only ${counts.complexes} station complexes are modelled inside, so ` +
+        'trains dive to the right platform there and run at the surface ' +
+        'everywhere else. Heights are true to scale, but the levels are only ' +
+        'as accurate as OpenStreetMap says they are, one level is assumed to ' +
+        'be one fixed depth, and how much of a station is mapped at all varies ' +
+        'a lot between them.',
     },
     {
       title: 'Some lines carry no trains at all.',

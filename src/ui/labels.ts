@@ -107,13 +107,10 @@ export class StationLabels {
   /** Screen rectangles the UI already owns; nothing is labelled underneath one. */
   private obstacles: DOMRect[] = [];
 
-  private complexMembers = new Set<string>();
-  private complexBounds: {
-    minX: number;
-    maxX: number;
-    minZ: number;
-    maxZ: number;
-  } | null = null;
+  private complexes: Array<{
+    members: Set<string>;
+    bounds: {minX: number; maxX: number; minZ: number; maxZ: number};
+  }> = [];
   private complexOpacity = 0;
 
   constructor(host: HTMLElement) {
@@ -161,12 +158,16 @@ export class StationLabels {
    * cannot be inferred from distance — which is exactly why those two are the
    * standing example.
    */
-  setComplex(
-    members: string[],
-    bounds: {minX: number; maxX: number; minZ: number; maxZ: number},
+  setComplexes(
+    complexes: Array<{
+      members: string[];
+      bounds: {minX: number; maxX: number; minZ: number; maxZ: number};
+    }>,
   ): void {
-    this.complexMembers = new Set(members);
-    this.complexBounds = bounds;
+    this.complexes = complexes.map(c => ({
+      members: new Set(c.members),
+      bounds: c.bounds,
+    }));
   }
 
   /** 0 at network zoom, 1 inside the complex. Gates the rule above. */
@@ -322,17 +323,19 @@ export class StationLabels {
    * station like any other and deserves its name.
    */
   private outsideComplex(area: StationArea): boolean {
-    const bounds = this.complexBounds;
-    if (!bounds || this.complexOpacity < 0.5) return false;
+    if (this.complexOpacity < 0.5) return false;
     // A margin, because the boundary is drawn around the structure and a
     // station's marker sits at the centroid of its platforms.
     const margin = 250;
-    const inside =
-      area.x > bounds.minX - margin &&
-      area.x < bounds.maxX + margin &&
-      area.z > bounds.minZ - margin &&
-      area.z < bounds.maxZ + margin;
-    return inside && !this.complexMembers.has(area.ja);
+    for (const {members, bounds} of this.complexes) {
+      const inside =
+        area.x > bounds.minX - margin &&
+        area.x < bounds.maxX + margin &&
+        area.z > bounds.minZ - margin &&
+        area.z < bounds.maxZ + margin;
+      if (inside && !members.has(area.ja)) return true;
+    }
+    return false;
   }
 
   /**

@@ -91,6 +91,14 @@ const EXTRUSION: Record<Category, {base: number; top: number}> = {
  */
 const MAX_LEVEL = 3;
 
+/**
+ * How close a platform must be to a stop node to be attributed to it.
+ *
+ * Generous, because a stop node sits at one end of a platform that can be 200 m
+ * long, and tight enough that neighbouring operators' platforms do not swap.
+ */
+const PLATFORM_ANCHOR_RADIUS_M = 90;
+
 /** Spacing of the vertical ties that make a wall read as a plane. */
 const WALL_TIE_SPACING_M = 6;
 
@@ -443,6 +451,8 @@ async function main(): Promise<void> {
     // JR, Odakyu and Keio — resolving by name alone silently hands every one of
     // them to whichever sub-area was declared last.
     const stopAreaOf = new Map<number, string>();
+    /** ENU positions of each sub-area's stop nodes, for the fallback below. */
+    const stopAreaAnchors = new Map<string, Array<[number, number]>>();
     const byStopAreaName = new Map<string, string[]>();
     const byOperator = new Map<string, string>();
     for (const sub of complex.subAreas) {
@@ -454,7 +464,28 @@ async function main(): Promise<void> {
       for (const op of sub.osmOperator ?? []) byOperator.set(op, sub.id);
     }
 
+    /**
+     * Tags a way inherits from a multipolygon it belongs to.
+     *
+     * A platform mapped as an area is often a `type=multipolygon` relation: the
+     * tags live on the relation and its member ways carry nothing at all. JR's
+     * two island platforms at Shibuya are mapped this way, so without this the
+     * busiest railway in the complex contributes no platforms whatsoever.
+     */
+    const inherited = new Map<number, Record<string, string>>();
+    for (const rel of relations) {
+      const tags = rel.tags ?? {};
+      if (tags['type'] !== 'multipolygon') continue;
+      if (classify(tags) === null) continue;
+      for (const m of rel.members) {
+        // Outer rings only: an inner ring is a hole, not another platform.
+        if (m.type === 'way' && m.role !== 'inner') inherited.set(m.ref, tags);
+      }
+    }
+
     let ambiguousStopAreas = 0;
+    let attributedByPosition = 0;
+    let inheritedFromRelation = 0;
     for (const rel of relations) {
       const tags = rel.tags ?? {};
       if (tags['public_transport'] !== 'stop_area') continue;
@@ -473,7 +504,75 @@ async function main(): Promise<void> {
       if (!subId) continue;
       for (const m of rel.members) {
         if (m.type === 'way') stopAreaOf.set(m.ref, subId);
+        // A stop area can list a platform as a relation rather than a way;
+        // the assignment has to reach through to that relation's own ways.
+        if (m.type === 'relation') {
+          const inner = relations.find(r => r.id === m.ref);
+          for (const im of inner?.members ?? []) {
+            if (im.type === 'way') stopAreaOf.set(im.ref, subId);
+          }
+        }
+        // Remember where the stop area *is*, not only what it lists. See below.
+        if (m.type === 'node') {
+          const node = nodes.get(m.ref);
+          if (node) {
+            const e = geoToEnu(node.lat, node.lon);
+            const anchors = stopAreaAnchors.get(subId) ?? [];
+            anchors.push([e.x, e.z]);
+            stopAreaAnchors.set(subId, anchors);
+          }
+        }
       }
+    }
+
+    /**
+     * Attribute a platform to the nearest stop area that claims a position.
+     *
+     * Mappers are inconsistent about whether platform *ways* are members of the
+     * stop_area relation. At Shinjuku they mostly are; at Shibuya the JR stop
+     * area lists sixteen nodes and no ways at all, and the platforms themselves
+     * carry no operator, no name and nothing else to identify them — just
+     * `railway=platform`, `level=2`, `train=yes`.
+     *
+     * Position is the remaining evidence, and for a platform it is good
+     * evidence: the stop nodes of a station sit on its own platforms. Applied
+     * only to platforms, and only when nothing better identified them.
+     */
+    const nearestStopArea = (
+      coords: Array<[number, number]>,
+    ): string | undefined => {
+      let best = PLATFORM_ANCHOR_RADIUS_M * PLATFORM_ANCHOR_RADIUS_M;
+      let found: string | undefined;
+      for (const [x, z] of coords) {
+        for (const [subId, anchors] of stopAreaAnchors) {
+          // Only rescue sub-areas that the relations gave nothing at all.
+          //
+          // Proximity is weak evidence where stations stack: at Shinjuku the
+          // Oedo platform is 38.5 m down and Toei Shinjuku 27.5 m down, almost
+          // on top of each other in plan, and letting position add to a sub-area
+          // that already had its platform put the wrong one in with it. If the
+          // relations named a platform for a sub-area, they are the authority.
+          if (servedByRelation.has(subId)) continue;
+          for (const [ax, az] of anchors) {
+            const d = (ax - x) ** 2 + (az - z) ** 2;
+            if (d < best) {
+              best = d;
+              found = subId;
+            }
+          }
+        }
+      }
+      return found;
+    };
+
+    /** Sub-areas a stop_area relation already gave a platform to. */
+    const servedByRelation = new Set<string>();
+    for (const way of ways.values()) {
+      if (classify(way.tags ?? inherited.get(way.id) ?? {}) !== 'platform') {
+        continue;
+      }
+      const subId = stopAreaOf.get(way.id);
+      if (subId) servedByRelation.add(subId);
     }
 
     const subAreaIds = complex.subAreas.map(s => s.id);
@@ -509,8 +608,18 @@ async function main(): Promise<void> {
       lat >= south && lat <= north && lon >= west && lon <= east;
 
     for (const way of ways.values()) {
-      const tags = way.tags ?? {};
-      const category = classify(tags);
+      // A way with no useful tags of its own may still be the boundary of a
+      // multipolygon that has them.
+      let tags = way.tags ?? {};
+      let category = classify(tags);
+      if (!category) {
+        const fromRelation = inherited.get(way.id);
+        if (fromRelation) {
+          tags = fromRelation;
+          category = classify(fromRelation);
+          if (category) inheritedFromRelation++;
+        }
+      }
       if (!category) continue;
 
       // Above about +3 the geometry stops being station and becomes department
@@ -536,7 +645,17 @@ async function main(): Promise<void> {
         continue;
       }
 
-      const subId = stopAreaOf.get(way.id) ?? fallback;
+      let subId = stopAreaOf.get(way.id);
+      if (subId === undefined && category === 'platform') {
+        subId = nearestStopArea(
+          wayNodes.map(n => {
+            const e = geoToEnu(n.lat, n.lon);
+            return [e.x, e.z] as [number, number];
+          }),
+        );
+        if (subId !== undefined) attributedByPosition++;
+      }
+      subId ??= fallback;
       if (!subAreaIds.includes(subId)) continue;
 
       const closed =
@@ -744,6 +863,18 @@ async function main(): Promise<void> {
       `  ${ways.size} unique ways in; skipped ${skippedNoLevel} with no level, ` +
         `${skippedOutside} outside the complex`,
     );
+    if (inheritedFromRelation > 0) {
+      log(
+        `  ${inheritedFromRelation} ways took their tags from a multipolygon ` +
+          'they belong to',
+      );
+    }
+    if (attributedByPosition > 0) {
+      log(
+        `  ${attributedByPosition} platforms attributed by position — their ` +
+          'stop_area lists no ways',
+      );
+    }
     if (ambiguousStopAreas > 0) {
       log(
         `  ${ambiguousStopAreas} stop_areas had an ambiguous name and no known ` +

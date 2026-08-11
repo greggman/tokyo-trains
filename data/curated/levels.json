@@ -12,7 +12,6 @@
     "",
     "A depth without a source is a bug."
   ],
-
   "default": {
     "metresPerLevelBelow": 5.5,
     "metresPerLevelAbove": 5.0,
@@ -30,7 +29,6 @@
       "tolerance that matters for reading the x-ray."
     ]
   },
-
   "complexes": {
     "shinjuku": {
       "subAreas": {
@@ -60,6 +58,18 @@
           "source": "OSM level -1 carries 1914 ways here, the densest layer in the complex."
         }
       }
+    },
+    "shibuya": {
+      "$comment": [
+        "No overrides needed. The default 5.5 m per level below and 5.0 m above",
+        "reproduces the published depths here as well as it does at Shinjuku:",
+        "  level -3 -> -16.5 m : Hanzomon / Den-en-toshi, published approx -15 m",
+        "  level -5 -> -27.5 m : Fukutoshin / Toyoko, published approx -27 m",
+        "  level  3 -> +15.0 m : Ginza Line viaduct, published approx +12 m",
+        "The Ginza figure is the loosest of the three and is the one to revisit if",
+        "the elevated end of the stack ever looks wrong."
+      ],
+      "subAreas": {}
     }
   }
 }
