@@ -6,9 +6,8 @@ struct Camera {
   viewProj : mat4x4<f32>,
   viewport : vec2<f32>,
   tierBlend : f32,
-  verticalScale : f32,
-  eye : vec3<f32>,
   time : f32,
+  eye : vec3<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera : Camera;
@@ -48,12 +47,7 @@ fn vs(
   );
   let c = corner[vertexIndex];
 
-  let clip = camera.viewProj * vec4<f32>(
-    inst.x,
-    inst.y * camera.verticalScale,
-    inst.z,
-    1.0,
-  );
+  let clip = camera.viewProj * vec4<f32>(inst.x, inst.y, inst.z, 1.0);
   let w = max(clip.w, 1e-6);
 
   // A stopped train reads as slightly larger, so platforms visibly pulse as

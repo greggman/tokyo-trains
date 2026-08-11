@@ -5,6 +5,7 @@ timetables and a user-controlled clock. No rendering libraries — WebGPU and We
 
 [Live](https://greggman.github.io/tokyo-trains)
 
+- **[DEVELOPMENT.md]** — Development notes
 - **[PLAN.md](PLAN.md)** — what we're building, key decisions, milestones
 - **[docs/data-sources.md](docs/data-sources.md)** — data sources, licenses, gotchas
 - **[docs/architecture.md](docs/architecture.md)** — modules, formats, renderer, camera, streaming
@@ -74,9 +75,7 @@ services pass rather than intersect. Inside Shinjuku they descend to their real 
 Oedo at −38.5 m, Marunouchi at −11 m, JR at grade — matching the x-ray around them — car counts are estimated per line,
 since no open source publishes them.
 
-"Shinjuku complex" flies you into the x-ray. Depth is exaggerated ×4 by default — a station
-complex is far wider than it is deep, so at true scale the layering is invisible — and the
-checkbox next to it turns that off.
+"Shinjuku complex" flies you into the x-ray.
 
 `npm run fetch` needs no API key or account. It takes a few minutes on a cold cache and
 is fully resumable — already-downloaded files are skipped.

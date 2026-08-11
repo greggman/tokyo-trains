@@ -61,7 +61,6 @@ interface Program {
 
 export class GlRenderer implements Renderer {
   time = 0;
-  verticalScale = 1;
   complexOpacity = 0;
   focusDistance = 1000;
 
@@ -339,7 +338,6 @@ export class GlRenderer implements Renderer {
     gl.uniformMatrix4fv(uniforms.at('uViewProj'), false, viewProj);
     gl.uniform2f(uniforms.at('uViewport'), width, height);
     gl.uniform1f(uniforms.at('uTierBlend'), tierBlend);
-    gl.uniform1f(uniforms.at('uVerticalScale'), this.verticalScale);
     gl.uniform1f(uniforms.at('uTime'), this.time);
     gl.uniform1f(uniforms.at('uFocusDistance'), this.focusDistance);
     gl.uniform3f(uniforms.at('uEye'), eye[0]!, eye[1]!, eye[2]!);

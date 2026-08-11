@@ -105,8 +105,8 @@ export function caveats(counts: {
         'Shinjuku is the one complex modelled inside, so trains dive to the ' +
         'right platform there and run at the surface everywhere else — that is ' +
         'the only place anyone has recorded how deep the track goes. Heights ' +
-        'are also exaggerated four times over by default: a station is far ' +
-        'wider than it is deep, and at true scale the layers collapse flat.',
+        'are true to scale, but the levels are only as accurate as OSM says ' +
+        'they are, and one level is assumed to be one fixed depth.',
     },
     {
       title: 'Some lines carry no trains at all.',

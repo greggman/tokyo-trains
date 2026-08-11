@@ -18,9 +18,8 @@ struct Camera {
   viewProj : mat4x4<f32>,
   viewport : vec2<f32>,
   tierBlend : f32,
-  verticalScale : f32,
-  eye : vec3<f32>,
   time : f32,
+  eye : vec3<f32>,
   /** Camera-to-subject distance, in metres; the depth cue's reference length. */
   focusDistance : f32,
 };
@@ -57,13 +56,8 @@ fn vs(
   @builtin(instance_index) instanceIndex : u32,
 ) -> VertexOut {
   let base = segments[instanceIndex];
-  var a = pointAt(base);
-  var b = pointAt(base + 1u);
-
-  // Exaggerate height exactly as the track and the carriages do, so a platform
-  // 38 m down still lines up with the train standing at it.
-  a.y = a.y * camera.verticalScale;
-  b.y = b.y * camera.verticalScale;
+  let a = pointAt(base);
+  let b = pointAt(base + 1u);
 
   let part = parts[segmentPart[instanceIndex]];
 

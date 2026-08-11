@@ -6,7 +6,6 @@
 
 //! VERTEX
 uniform mat4 uViewProj;
-uniform float uVerticalScale;
 
 // xyz = centre in ENU (y is track height).
 in vec3 aCenter;
@@ -64,10 +63,8 @@ void main() {
   float gradient = aBody.y;
 
   // A full 3D frame, so a carriage on a gradient tips with the track instead of
-  // staying level and sinking through it. The gradient is exaggerated with the
-  // height, not before it, so the body's pitch and the track's apparent slope
-  // cannot disagree.
-  vec3 forward = normalize(vec3(aAxis.x, gradient * uVerticalScale, aAxis.y));
+  // staying level and sinking through it.
+  vec3 forward = normalize(vec3(aAxis.x, gradient, aAxis.y));
   // Cross with world up first: that keeps `right` horizontal, so a carriage on a
   // gradient pitches without also rolling.
   vec3 right = normalize(cross(forward, vec3(0.0, 1.0, 0.0)));
@@ -79,10 +76,7 @@ void main() {
     corner.z * halfWidth
   );
 
-  // Exaggerate the rail *height* so the train meets the platform the x-ray
-  // draws, but never the body itself. Scaling both turned a 3.6 m carriage into
-  // a 14.4 m one.
-  vec3 base = vec3(aCenter.x, aCenter.y * uVerticalScale, aCenter.z);
+  vec3 base = aCenter;
   vec3 world = base
     + forward * local.x
     + right * local.z

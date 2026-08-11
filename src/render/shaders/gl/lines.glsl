@@ -11,7 +11,6 @@
 uniform mat4 uViewProj;
 uniform vec2 uViewport;
 uniform float uTierBlend;
-uniform float uVerticalScale;
 uniform float uTime;
 
 // xz of each end, plus each end's track height.
@@ -29,10 +28,9 @@ void main() {
   vec2 a = aEnds.xy;
   vec2 b = aEnds.zw;
 
-  // Lines follow the track's real height, exaggerated exactly as the station
-  // geometry and the trains are.
-  float ya = aHeights.x * uVerticalScale;
-  float yb = aHeights.y * uVerticalScale;
+  // Lines follow the track's real height.
+  float ya = aHeights.x;
+  float yb = aHeights.y;
 
   vec4 clipA = uViewProj * vec4(a.x, ya, a.y, 1.0);
   vec4 clipB = uViewProj * vec4(b.x, yb, b.y, 1.0);

@@ -8,7 +8,6 @@
 uniform mat4 uViewProj;
 uniform vec2 uViewport;
 uniform float uTierBlend;
-uniform float uVerticalScale;
 uniform vec3 uEye;
 uniform float uFocusDistance;
 
@@ -24,10 +23,8 @@ out vec4 vColor;
 out float vAcross;
 
 void main() {
-  // Exaggerate height exactly as the track and the carriages do, so a platform
-  // 38 m down still lines up with the train standing at it.
-  vec3 a = vec3(aStart.x, aStart.y * uVerticalScale, aStart.z);
-  vec3 b = vec3(aEnd.x, aEnd.y * uVerticalScale, aEnd.z);
+  vec3 a = aStart;
+  vec3 b = aEnd;
 
   vec4 clipA = uViewProj * vec4(a, 1.0);
   vec4 clipB = uViewProj * vec4(b, 1.0);

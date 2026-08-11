@@ -31,10 +31,8 @@ export interface CarriagePose {
    * Rise over run along that heading — metres of climb per metre travelled
    * horizontally, signed by direction.
    *
-   * A gradient rather than a full 3D heading because the renderer exaggerates
-   * height and this has to be exaggerated with it. Handing the shader a finished
-   * 3D vector computed from true heights would leave the body level while the
-   * track it stands on tips four times as steeply.
+   * A gradient rather than a full 3D heading: it is one float instead of three,
+   * and the shader has to normalise the frame anyway.
    */
   slope: number;
 }

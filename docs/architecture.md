@@ -205,10 +205,10 @@ horizontal, so a carriage pitches without rolling), and up from those two. Befor
 had a hardcoded up-vector and every car stayed level, so the Ōedo Line's 38.5 m descent into
 Shinjuku read as a staircase of flat boxes.
 
-The gradient crosses to the GPU as a slope rather than a finished 3D heading **on purpose**:
-vertical exaggeration is applied in the shader, so a heading computed from true heights would leave
-the body level while the track under it tips four times as steeply. Sending the ratio lets one
-place own the exaggeration.
+The gradient crosses to the GPU as a slope rather than a finished 3D heading. That was originally
+required — vertical exaggeration lived in the shader, so a heading computed from true heights would
+have left the body level while the track tipped four times as steeply — and it is kept now because
+it is the smaller thing to send and the shader has to normalise anyway.
 
 **Names exist in both languages, everywhere.** A place has two real names — 新宿 is what the signs
 say, Shinjuku is what a visitor can pronounce — so the language is a setting, and the important
@@ -285,12 +285,12 @@ radius.
 - **Camera** relaxes its pitch clamp toward top-down as the tier blends out, but it is the same
   orbit camera with the same spring (§7).
 
-**Vertical exaggeration.** Complex geometry is stretched vertically (default ×4) in the x-ray
-vertex shader. A station complex is ~1.5 km wide and ~60 m deep — a 25:1 aspect — so at true
-scale the layering the view exists to show collapses into a plane. Normals are left unscaled so
-the fresnel term still reflects true surface orientation. It is a real distortion, so it is a
-labelled UI toggle rather than a hidden constant, and the camera's target height is rescaled with
-it so the view does not jump when it flips.
+**Vertical exaggeration: removed.** Complex geometry used to be stretched ×4 in the vertex shader,
+because a complex ~1.5 km wide and ~60 m deep is a 25:1 aspect and at true scale the layering the
+view exists to show collapsed into a plane. That turned out to be compensating for the wrong thing.
+The layers were flat because the *geometry* was flat — corridors were centrelines, platforms were
+outlines, stairs were drawn once per floor. Once those became tubes, slabs and flights, true
+proportions read better than stretched ones, and the distortion and its UI toggle went with it.
 
 ### 3.1 Pass sequence
 

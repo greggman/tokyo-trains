@@ -10,10 +10,8 @@ struct Camera {
   viewport : vec2<f32>,
   // 0 at network zoom, 1 inside a complex.
   tierBlend : f32,
-  verticalScale : f32,
-  eye : vec3<f32>,
-  /** Seconds since load; drives the legend-hover pulse. */
   time : f32,
+  eye : vec3<f32>,
 };
 
 struct Style {
@@ -52,11 +50,10 @@ fn vs(
   let styleIndex = segmentStyle[instanceIndex];
   let style = styles[styleIndex];
 
-  // Lines follow the track's real height, exaggerated exactly as the station
-  // geometry and the trains are. A subway line that stayed at ground level while
-  // its trains ran 38 m below would read as two unrelated things.
-  let ya = pointY[base] * camera.verticalScale;
-  let yb = pointY[base + 1u] * camera.verticalScale;
+  // Lines follow the track's real height. A subway line that stayed at ground
+  // level while its trains ran 38 m below would read as two unrelated things.
+  let ya = pointY[base];
+  let yb = pointY[base + 1u];
 
   let clipA = camera.viewProj * vec4<f32>(a.x, ya, a.y, 1.0);
   let clipB = camera.viewProj * vec4<f32>(b.x, yb, b.y, 1.0);

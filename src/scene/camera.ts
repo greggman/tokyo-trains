@@ -43,9 +43,6 @@ export class OrbitCamera {
   fovY = (50 * Math.PI) / 180;
   near = 20;
 
-  /** Kept in step with the renderer's vertical exaggeration so heights match. */
-  verticalScale = 1;
-
   private readonly viewMatrix = mat4.create();
   private readonly projMatrix = mat4.create();
   readonly viewProj = mat4.create();

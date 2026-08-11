@@ -5,7 +5,6 @@
 uniform mat4 uViewProj;
 uniform vec2 uViewport;
 uniform float uTierBlend;
-uniform float uVerticalScale;
 
 // xyz = ENU position (y is track height).
 in vec3 aPosition;
@@ -22,8 +21,7 @@ void main() {
   );
   vec2 c = corners[gl_VertexID];
 
-  vec4 clip = uViewProj *
-    vec4(aPosition.x, aPosition.y * uVerticalScale, aPosition.z, 1.0);
+  vec4 clip = uViewProj * vec4(aPosition, 1.0);
   float w = max(clip.w, 1e-6);
 
   // A stopped train reads as slightly larger, so platforms visibly pulse as

@@ -47,7 +47,7 @@ await new Promise(r => setTimeout(r, 1200));
 // by without anyone noticing.
 const offscreen = await page.evaluate(() => {
   const bad = [];
-  for (const el of document.querySelectorAll('.panel, .attribution, .lang, .vtoggle')) {
+  for (const el of document.querySelectorAll('.panel, .attribution, .lang')) {
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
     if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) {

@@ -57,8 +57,6 @@ export interface LineGeometry {
 export interface Renderer {
   /** Seconds since load, for time-varying effects like the legend pulse. */
   time: number;
-  /** Vertical exaggeration applied to every track height and structure height. */
-  verticalScale: number;
   /** 0 hides the complex entirely, 1 shows it fully. Driven by camera distance. */
   complexOpacity: number;
   /** Camera-to-subject distance in metres; the x-ray depth cue's reference. */

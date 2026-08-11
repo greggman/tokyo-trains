@@ -20,13 +20,14 @@ import stationsWgsl from './shaders/stations.wgsl';
 import carsWgsl from './shaders/cars.wgsl';
 
 /**
- * Matches the Camera struct: mat4 + vec2 + 2 f32 + vec3 eye + time + focus.
+ * Matches the Camera struct: mat4 + vec2 viewport + tierBlend + time + vec3 eye
+ * + focusDistance.
  *
  * Shaders that do not need the tail fields declare a shorter struct; a uniform
  * buffer larger than the struct bound to it is legal, so only xray.wgsl has to
  * know about focusDistance.
  */
-const CAMERA_BYTES = 16 * 4 + 4 * 4 + 4 * 4 + 4 * 4;
+const CAMERA_BYTES = 16 * 4 + 4 * 4 + 4 * 4;
 
 /**
  * Depth state for the map symbols — station markers and train dots.
@@ -133,9 +134,6 @@ export class Renderer implements RendererApi {
 
   /** 0 hides the complex entirely, 1 shows it fully. Driven by camera distance. */
   complexOpacity = 0;
-
-  /** Vertical exaggeration for complex geometry; see xray.wgsl. */
-  verticalScale = 1;
 
   /** Background, linear RGB. Deliberately near-black so lines carry the image. */
   background: GPUColorDict = {r: 0.008, g: 0.012, b: 0.02, a: 1};
@@ -513,14 +511,13 @@ export class Renderer implements RendererApi {
     this.cameraData[16] = width;
     this.cameraData[17] = height;
     this.cameraData[18] = tierBlend;
-    this.cameraData[19] = this.verticalScale;
+    this.cameraData[19] = this.time;
     if (eye) {
       this.cameraData[20] = eye[0]!;
       this.cameraData[21] = eye[1]!;
       this.cameraData[22] = eye[2]!;
     }
-    this.cameraData[23] = this.time;
-    this.cameraData[24] = this.focusDistance;
+    this.cameraData[23] = this.focusDistance;
     this.device.queue.writeBuffer(this.cameraBuffer, 0, this.cameraData);
 
     const drawComplex =

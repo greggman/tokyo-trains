@@ -59,9 +59,6 @@ const ALPHA = {
  */
 const TIER = {complexNear: 400, complexFar: 3000};
 
-/** See xray.wgsl. Surfaced in the UI because it is a deliberate distortion. */
-const VERTICAL_EXAGGERATION = 4;
-
 /**
  * A train switches from a dot to a chain of carriages once it is close enough
  * that a dot would be a lie — at 1.2 km a 160 m formation is several pixels long,
@@ -548,20 +545,6 @@ async function main(): Promise<void> {
   });
   new Controls(canvas, camera);
 
-  let verticalScale = VERTICAL_EXAGGERATION;
-  renderer.verticalScale = verticalScale;
-  ui.setVerticalToggle(VERTICAL_EXAGGERATION, on => {
-    verticalScale = on ? VERTICAL_EXAGGERATION : 1;
-    renderer.verticalScale = verticalScale;
-    // The camera works in exaggerated space, so rescale its height too or the
-    // view jumps off the model when the toggle flips.
-    camera.desired.targetY =
-      (camera.desired.targetY / camera.verticalScale) * verticalScale;
-    camera.current.targetY =
-      (camera.current.targetY / camera.verticalScale) * verticalScale;
-    camera.verticalScale = verticalScale;
-  });
-
   const complexCenter = geoToEnu(
     complexFile.manifest.center[0],
     complexFile.manifest.center[1],
@@ -572,7 +555,7 @@ async function main(): Promise<void> {
       // why this and a user drag feel like the same mechanism.
       Object.assign(camera.desired, {
         targetX: complexCenter.x,
-        targetY: -12 * verticalScale,
+        targetY: -12,
         targetZ: complexCenter.z,
         // Low pitch on purpose: the point of an x-ray is the vertical stack, and
         // from above a ten-level complex collapses into one busy plan view.
@@ -860,7 +843,6 @@ async function main(): Promise<void> {
       camera.eye,
       canvas.clientWidth,
       canvas.clientHeight,
-      renderer.verticalScale,
     );
 
     uiAccumulator += dt;

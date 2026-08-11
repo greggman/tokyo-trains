@@ -160,39 +160,6 @@ export class AppUi {
   }
 
   /**
-   * Vertical exaggeration toggle. It is a distortion, so it is a visible control
-   * rather than a hidden constant — and it says what it does when off, too.
-   */
-  setVerticalToggle(factor: number, onChange: (on: boolean) => void): void {
-    const host = document.querySelector('.places');
-    if (!host) return;
-
-    const label = document.createElement('label');
-    label.className = 'vtoggle';
-    label.title =
-      'A station complex is far wider than it is deep, so at true scale the ' +
-      'layering collapses into a plane. Stretching height makes it readable.';
-
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.checked = true;
-
-    const text = document.createElement('span');
-    const sync = () => {
-      text.textContent = box.checked ? `depth ×${factor}` : 'true depth';
-    };
-    sync();
-
-    box.addEventListener('change', () => {
-      sync();
-      onChange(box.checked);
-    });
-
-    label.append(box, text);
-    host.appendChild(label);
-  }
-
-  /**
    * Japanese or romanised place names, for the whole interface at once.
    *
    * Both are the real name of the place — 新宿 is what the signs say, Shinjuku is

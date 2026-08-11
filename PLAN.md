@@ -356,9 +356,11 @@ camera closes. The vertical model came out right and is now asserted by tests:
 
 Both Oedo stations, one line, one complex, 16 m apart vertically.
 
-**Vertical exaggeration ×4 is on by default and labelled in the UI.** A complex 1.5 km wide and
-60 m deep is a 25:1 aspect; at true scale the layering the x-ray exists to show collapses into a
-plane. It is a deliberate distortion, so it says so on screen.
+**Vertical exaggeration was added, then removed.** A complex 1.5 km wide and 60 m deep is a 25:1
+aspect, and at true scale the layering collapsed into a plane — so heights were stretched ×4 and the
+distortion labelled in the UI. It was treating a symptom. The layers were flat because the geometry
+was: corridors were centrelines, platforms outlines, stairs drawn once per floor. Once those became
+volumes the exaggeration made things visibly worse, and both it and its toggle are gone.
 
 **PLATEAU is deferred, and the audit is why.** PLAN §2.2 assumed the 地下街 model was the primary
 source for the connective tissue. In fact OSM's level −1 layer carries 1914 ways (1274 of them

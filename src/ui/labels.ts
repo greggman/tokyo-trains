@@ -200,7 +200,6 @@ export class StationLabels {
     width: number,
     /** Viewport height in CSS pixels. */
     height: number,
-    verticalScale: number,
   ): void {
     const candidates = this.candidates;
     candidates.length = 0;
@@ -230,11 +229,9 @@ export class StationLabels {
           (this.visibleRailways === null ? 1 : FILTERED_RANGE_BOOST);
       if (distance > range) continue;
 
-      // Station markers sit on the ground plane, so the label follows the same
-      // vertical exaggeration the rest of the scene uses — otherwise it drifts
-      // off its dot the moment depth is exaggerated.
+      // Station markers sit on the ground plane.
       const wx = area.x;
-      const wy = 0 * verticalScale;
+      const wy = 0;
       const wz = area.z;
 
       const clipW =

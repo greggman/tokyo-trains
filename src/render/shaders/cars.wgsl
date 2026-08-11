@@ -8,9 +8,8 @@ struct Camera {
   viewProj : mat4x4<f32>,
   viewport : vec2<f32>,
   tierBlend : f32,
-  verticalScale : f32,
-  eye : vec3<f32>,
   time : f32,
+  eye : vec3<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera : Camera;
@@ -95,14 +94,7 @@ fn vs(
   // 38.5 m over its approach; with a fixed up-vector the bodies stayed flat and
   // the chain read as a staircase of level boxes rather than a descending train.
   //
-  // The gradient is exaggerated with the height, not before it. The vertical
-  // scale is applied here rather than on the CPU precisely so the body's pitch
-  // and the track's apparent slope cannot disagree.
-  let forward = normalize(vec3<f32>(
-    b.x,
-    gradient * camera.verticalScale,
-    b.y,
-  ));
+  let forward = normalize(vec3<f32>(b.x, gradient, b.y));
   // Cross with world up first: that keeps `right` horizontal, so a carriage on a
   // gradient pitches without also rolling.
   let right = normalize(cross(forward, vec3<f32>(0.0, 1.0, 0.0)));
@@ -114,11 +106,7 @@ fn vs(
     corner.z * halfWidth,
   );
 
-  // Exaggerate the rail *height* so the train meets the platform the x-ray
-  // draws, but never the body itself. Scaling both turned a 3.6 m carriage into
-  // a 14.4 m one — a tall thin plate standing across the track rather than a box
-  // lying along it.
-  let base = vec3<f32>(a.x, a.y * camera.verticalScale, a.z);
+  let base = vec3<f32>(a.x, a.y, a.z);
   let world = base
     + forward * local.x
     + right * local.z
