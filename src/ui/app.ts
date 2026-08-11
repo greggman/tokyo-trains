@@ -286,6 +286,7 @@ export class AppUi {
     attribution: string[],
     onHighlight?: (styles: number[]) => void,
     onFilter?: (visible: Set<number> | null) => void,
+    onFrame?: (styles: number[]) => void,
   ): void {
     const host = document.querySelector('.legend .entries');
     if (!host) return;
@@ -371,6 +372,14 @@ export class AppUi {
       const groupStyles = lines.map(l => l.styleIndex);
       details.addEventListener('pointerenter', () => highlight(groupStyles));
 
+      // Opening a company flies to it; closing one does not. Expanding is a
+      // statement of interest and framing what you just revealed follows from
+      // it, but moving the camera every time somebody tidies the panel away
+      // would be an unwanted trip.
+      details.addEventListener('toggle', () => {
+        if (details.open) onFrame?.(groupStyles);
+      });
+
       const summary = document.createElement('summary');
       summary.innerHTML =
         '<span class="op-name"></span><span class="op-count"></span>';
@@ -412,6 +421,7 @@ export class AppUi {
         const lineBox = document.createElement('input');
         lineBox.type = 'checkbox';
         lineBox.title = `Show ${line.label}`;
+        lineBox.addEventListener('click', e => e.stopPropagation());
         lineBox.addEventListener('change', () => {
           if (lineBox.checked) checkedLines.add(line.styleIndex);
           else checkedLines.delete(line.styleIndex);
@@ -425,6 +435,9 @@ export class AppUi {
           highlight([line.styleIndex]);
         });
         row.addEventListener('pointerleave', () => highlight(groupStyles));
+        // Clicking a line flies to it. The checkbox has its own handler and
+        // stops there, so ticking one never moves the camera.
+        row.addEventListener('click', () => onFrame?.([line.styleIndex]));
         const tag = row.querySelector('.tag')!;
         if (!line.hasService) {
           tag.textContent = 'track only';

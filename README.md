@@ -53,6 +53,10 @@ proximity alone conflated stations that are simply neighbours — 西武新宿 (
 Oedo) are 130 m apart on different lines, as are 代々木 (JR) and 南新宿 (Odakyu). Where the operators
 do agree, as at 新宿 across seven lines, one dot is right.
 
+**Clicking** a line in the legend flies the camera to it, framed from above — the shape of a route
+is a plan-view fact, and finding one line among 147 by eye is most of the work. Expanding a company
+frames all of its lines; collapsing one leaves the camera alone.
+
 **Filtering:** tick a company in the legend to show only its lines, or tick individual lines. An
 unticked box means *no opinion*, so nothing ticked shows everything, and a ticked company narrows
 to its own ticked lines as soon as there are any — you never have to untick the company first.

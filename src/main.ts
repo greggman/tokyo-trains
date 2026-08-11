@@ -302,6 +302,13 @@ function mergeComplexGeometry(pieces: ComplexGeometry[]): ComplexGeometry {
   return {points, segments, segmentPart, parts, partColors, partParams};
 }
 
+interface Bounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 function fail(message: string): never {
   const boot = document.querySelector('#boot');
   if (boot) boot.textContent = message;
@@ -333,6 +340,8 @@ function buildLineGeometry(
   legend: LegendEntry[];
   /** Style index of railway 0; railway r is at routeStyleBase + r. */
   routeStyleBase: number;
+  /** Ground extent of each railway's drawn track, for framing it. */
+  railwayBounds: Bounds[];
 } {
   const styleColors: number[] = [];
   const styleWidths: number[] = [];
@@ -398,8 +407,18 @@ function buildLineGeometry(
 
   // A railway may own several polylines: track-only lines keep their raw source
   // segments rather than a single stitched route.
+  //
+  // The extent of each is collected on the way past, so the legend can fly the
+  // camera to a line without a second walk over 64,000 points.
+  const railwayBounds: Bounds[] = [];
   for (let r = 0; r < routes.manifest.railways.length; r++) {
     const railway = routes.manifest.railways[r]!;
+    const box: Bounds = {
+      minX: Infinity,
+      maxX: -Infinity,
+      minZ: Infinity,
+      maxZ: -Infinity,
+    };
     for (
       let k = railway.polylineStart;
       k < railway.polylineStart + railway.polylineCount;
@@ -408,11 +427,19 @@ function buildLineGeometry(
       for (let p = routes.starts[k]!; p + 1 < routes.starts[k + 1]!; p++) {
         segments.push(routePointOffset + p);
         segmentStyle.push(routeStyleBase + r);
+        const x = routes.points[p * 2]!;
+        const z = routes.points[p * 2 + 1]!;
+        if (x < box.minX) box.minX = x;
+        if (x > box.maxX) box.maxX = x;
+        if (z < box.minZ) box.minZ = z;
+        if (z > box.maxZ) box.maxZ = z;
       }
     }
+    railwayBounds.push(box);
   }
 
   return {
+    railwayBounds,
     geometry: {
       points,
       pointY,
@@ -489,7 +516,7 @@ async function main(): Promise<void> {
 
   const network = new Network(timetableFile);
 
-  const {geometry, legend, routeStyleBase} = buildLineGeometry(
+  const {geometry, legend, routeStyleBase, railwayBounds} = buildLineGeometry(
     {
       points: basemapFile.f32('points'),
       starts: basemapFile.u32('starts'),
@@ -675,6 +702,7 @@ async function main(): Promise<void> {
     ],
     styles => renderer.setHighlightedStyles(styles),
     visible => applyLineFilter(visible),
+    styles => frameStyles(styles),
   );
   // One switch for every name on screen, remembered between visits.
   const language = preferredLanguage();
@@ -748,6 +776,53 @@ async function main(): Promise<void> {
    * frame, some thousands of times, and a typed-array index beats a hash lookup
    * by enough to matter at that rate.
    */
+  /**
+   * Fly the camera to cover the track of these line styles.
+   *
+   * Clicking a line in a list of 147 and then having to find it on the map is
+   * most of the work; this does that part. Framed from above, because the shape
+   * of a route is a plan-view fact — the Yamanote is a ring and the Chuo is a
+   * straight line across the middle, and neither reads at a low angle.
+   */
+  function frameStyles(styles: number[]): void {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const style of styles) {
+      const box = railwayBounds[style - routeStyleBase];
+      // Basemap styles have no railway behind them, and a line we hold no
+      // geometry for has an empty box.
+      if (!box || !Number.isFinite(box.minX)) continue;
+      minX = Math.min(minX, box.minX);
+      maxX = Math.max(maxX, box.maxX);
+      minZ = Math.min(minZ, box.minZ);
+      maxZ = Math.max(maxZ, box.maxZ);
+    }
+    if (!Number.isFinite(minX)) return;
+
+    const width = maxX - minX;
+    const depth = maxZ - minZ;
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    // Fit the taller of the two axes into the vertical field of view, with the
+    // horizontal one divided by the aspect so a long east-west line is framed
+    // by the width it actually has on screen.
+    const fit = Math.max(depth, width / aspect);
+    const distance = Math.max(
+      600,
+      (fit * 0.5) / Math.tan(camera.fovY * 0.5) + 400,
+    );
+
+    Object.assign(camera.desired, {
+      targetX: (minX + maxX) * 0.5,
+      targetY: 0,
+      targetZ: (minZ + maxZ) * 0.5,
+      distance,
+      pitch: 1.25,
+    });
+    camera.clamp(camera.desired);
+  }
+
   const railwayVisible = new Uint8Array(
     timetableFile.manifest.railways.length,
   ).fill(1);
