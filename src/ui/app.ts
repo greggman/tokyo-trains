@@ -372,17 +372,31 @@ export class AppUi {
       const groupStyles = lines.map(l => l.styleIndex);
       details.addEventListener('pointerenter', () => highlight(groupStyles));
 
-      // Opening a company flies to it; closing one does not. Expanding is a
-      // statement of interest and framing what you just revealed follows from
-      // it, but moving the camera every time somebody tidies the panel away
-      // would be an unwanted trip.
-      details.addEventListener('toggle', () => {
-        if (details.open) onFrame?.(groupStyles);
-      });
-
       const summary = document.createElement('summary');
       summary.innerHTML =
+        '<span class="twisty" aria-hidden="true"></span>' +
         '<span class="op-name"></span><span class="op-count"></span>';
+
+      /*
+       * The twisty is the only thing that expands the company. Clicking the
+       * name flies the camera to its lines.
+       *
+       * Framing on expand — the first attempt — conflated two intentions, so
+       * tidying the panel away took the camera on a trip. `<details>` toggles
+       * on any click anywhere in its summary, so everything except the twisty
+       * has to have that default suppressed.
+       *
+       * Keyboard activation is let through untouched. A click from Enter or
+       * Space reports `detail === 0`, and a disclosure that could not be opened
+       * from the keyboard would be worse than the problem being fixed.
+       */
+      summary.addEventListener('click', event => {
+        const target = event.target as HTMLElement | null;
+        if (event.detail === 0) return;
+        if (target?.closest('.twisty')) return;
+        event.preventDefault();
+        onFrame?.(groupStyles);
+      });
       const opName = summary.querySelector<HTMLElement>('.op-name')!;
       const anyOf = lines[0];
       this.named.push({
@@ -404,7 +418,9 @@ export class AppUi {
         else checkedCompanies.delete(operator);
         applyFilter();
       });
-      summary.prepend(companyBox);
+      // After the twisty, so the disclosure stays the outermost control — the
+      // convention everywhere else, and the reason it reads as a tree.
+      summary.querySelector('.twisty')!.after(companyBox);
       companyRows.push({operator, row: summary});
       details.appendChild(summary);
 

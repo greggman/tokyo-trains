@@ -54,8 +54,8 @@ Oedo) are 130 m apart on different lines, as are 代々木 (JR) and 南新宿 (O
 do agree, as at 新宿 across seven lines, one dot is right.
 
 **Clicking** a line in the legend flies the camera to it, framed from above — the shape of a route
-is a plan-view fact, and finding one line among 147 by eye is most of the work. Expanding a company
-frames all of its lines; collapsing one leaves the camera alone.
+is a plan-view fact, and finding one line among 147 by eye is most of the work. Clicking a company's
+name frames all of its lines; the `▸` beside it is the only thing that expands or collapses it.
 
 **Filtering:** tick a company in the legend to show only its lines, or tick individual lines. An
 unticked box means *no opinion*, so nothing ticked shows everything, and a ticked company narrows

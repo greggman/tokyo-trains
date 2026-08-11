@@ -21,6 +21,18 @@ const desired = () => page.evaluate(() => {
 });
 const settle = () => new Promise(r => setTimeout(r, 400));
 
+/**
+ * A real mouse click, not `element.click()`.
+ *
+ * `HTMLElement.click()` dispatches with `detail === 0`, which is how a browser
+ * reports keyboard activation — and the summary handler deliberately lets
+ * keyboard activation through so a disclosure stays openable without a mouse.
+ * Calling `.click()` here therefore tested the keyboard path while looking like
+ * it tested the mouse one.
+ */
+const MOUSE = `(el) => el.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, detail: 1}))`;
+
+
 const out = {};
 out.start = await desired();
 
@@ -36,35 +48,72 @@ out.afterTickingLine = await desired();
 // 2. Clicking a line name flies to it.
 await page.evaluate(() => {
   for (const row of document.querySelectorAll('.legend .entry')) {
-    if (row.querySelector('.label')?.textContent === 'Oedo Line') { row.querySelector('.label').click(); return; }
+    if (row.querySelector('.label')?.textContent === 'Oedo Line') {
+      row.querySelector('.label').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, detail: 1}));
+      return;
+    }
   }
 });
 await settle();
 out.afterClickingLine = await desired();
 
-// 3. Opening a company flies to it.
-await page.evaluate(() => {
-  for (const d of document.querySelectorAll('.legend .op')) {
-    if (d.querySelector('.op-name')?.textContent === 'Keikyu Corporation') {
-      if (!d.open) d.querySelector('summary').click();
-      return;
-    }
-  }
-});
-await settle();
-out.afterOpeningCompany = await desired();
+const company = (what, part) =>
+  page.evaluate(
+    ([name, sel]) => {
+      for (const d of document.querySelectorAll('.legend .op')) {
+        if (d.querySelector('.op-name')?.textContent !== name) continue;
+        d.querySelector(sel).dispatchEvent(
+          new MouseEvent('click', {bubbles: true, cancelable: true, detail: 1}),
+        );
+        return d.open;
+      }
+      return null;
+    },
+    [what, part],
+  );
 
-// 4. Closing it must not.
-await page.evaluate(() => {
+// 3. Clicking the company NAME frames it and must not expand it.
+out.openBefore = await page.evaluate(() => {
   for (const d of document.querySelectorAll('.legend .op')) {
     if (d.querySelector('.op-name')?.textContent === 'Keikyu Corporation') {
-      if (d.open) d.querySelector('summary').click();
-      return;
+      return d.open;
     }
   }
+  return null;
+});
+out.openAfterNameClick = await company('Keikyu Corporation', '.op-name');
+await settle();
+out.afterClickingCompany = await desired();
+
+// 4. The twisty expands and must not move the camera.
+out.openAfterTwisty = await company('Keikyu Corporation', '.twisty');
+await settle();
+out.afterTwisty = await desired();
+// 5. The keyboard must still open a company. This is the case the mouse
+// handler deliberately lets through, so it is the case that would be lost
+// silently if that exception were ever tidied away.
+out.openBeforeKeyboard = await page.evaluate(() => {
+  for (const d of document.querySelectorAll('.legend .op')) {
+    if (d.querySelector('.op-name')?.textContent === 'Keio Railway') return d.open;
+  }
+  return null;
+});
+out.openAfterKeyboard = await page.evaluate(() => {
+  for (const d of document.querySelectorAll('.legend .op')) {
+    if (d.querySelector('.op-name')?.textContent !== 'Keio Railway') continue;
+    const summary = d.querySelector('summary');
+    summary.focus();
+    // detail 0 is how a browser reports Enter or Space on a focused element.
+    summary.dispatchEvent(
+      new MouseEvent('click', {bubbles: true, cancelable: true, detail: 0}),
+    );
+    return d.open;
+  }
+  return null;
 });
 await settle();
-out.afterClosingCompany = await desired();
+out.afterKeyboard = await desired();
+
 out.ticked = await page.evaluate(() => [...document.querySelectorAll('.legend input')].filter(i=>i.checked).length);
 console.log(JSON.stringify(out, null, 1));
 
@@ -72,8 +121,27 @@ const same = (a, b) => a.x === b.x && a.z === b.z && a.d === b.d;
 const check = (name, ok) => console.log((ok ? 'PASS  ' : 'FAIL  ') + name);
 check('ticking a line does not move the camera', same(out.start, out.afterTickingLine));
 check('clicking a line frames it', !same(out.afterTickingLine, out.afterClickingLine));
-check('opening a company frames it', !same(out.afterClickingLine, out.afterOpeningCompany));
-check('closing a company does not move the camera', same(out.afterOpeningCompany, out.afterClosingCompany));
+check(
+  'clicking a company name frames it',
+  !same(out.afterClickingLine, out.afterClickingCompany),
+);
+check(
+  'clicking a company name does not expand it',
+  out.openAfterNameClick === out.openBefore,
+);
+check('the twisty expands it', out.openAfterTwisty !== out.openBefore);
+check(
+  'the twisty does not move the camera',
+  same(out.afterClickingCompany, out.afterTwisty),
+);
 check('framing never ticks a box', out.ticked === 1);
+check(
+  'the keyboard still opens a company',
+  out.openAfterKeyboard !== out.openBeforeKeyboard,
+);
+check(
+  'the keyboard does not move the camera',
+  same(out.afterTwisty, out.afterKeyboard),
+);
 if (errs.length) console.error('ERRORS', errs.join('|'));
 await browser.close();
