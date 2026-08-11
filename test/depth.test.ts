@@ -177,13 +177,13 @@ describe(
         }
       }
 
-      // Depth comes from OSM, and OSM has been fetched for the modelled
-      // complexes only. Overpass returns whole relations, so neighbouring
-      // stations on the same line come along too and legitimately get real
-      // levels — but the overwhelming majority of a 147-line network must still
-      // be at ground level, or something is inventing depth.
+      // A loose ceiling, and deliberately so. It scales with how much of the
+      // city is modelled — one complex put 2% of stops underground, five put
+      // 6% — so it can only ever catch a runaway. The precise version of this
+      // claim is the per-line check below: a line may go underground only if it
+      // passes through a complex we have actually modelled.
       assert.ok(
-        below / total < 0.05,
+        below / total < 0.12,
         `${((below / total) * 100).toFixed(1)}% of stops are underground; ` +
           'depth should be the rare, evidenced case',
       );

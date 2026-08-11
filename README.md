@@ -75,8 +75,9 @@ services pass rather than intersect. Inside Shinjuku they descend to their real 
 Oedo at −38.5 m, Marunouchi at −11 m, JR at grade — matching the x-ray around them — car counts are estimated per line,
 since no open source publishes them.
 
-A button per modelled complex — Shinjuku, Shibuya, Tokyo — flies you into the x-ray. Only the
-complex you are near is drawn; the others would be clutter on the horizon.
+Five complexes are modelled — Shinjuku, Shibuya, Tokyo, Akasaka-Mitsuke/Nagatachō and Ikebukuro —
+and the picker at the bottom left flies you into one. Only the complex you are near is drawn; the
+others would be clutter on the horizon.
 
 `npm run fetch` needs no API key or account. It takes a few minutes on a cold cache and
 is fully resumable — already-downloaded files are skipped.

@@ -604,6 +604,241 @@
           ]
         }
       ]
+    },
+    {
+      "id": "akasaka-mitsuke",
+      "title": {
+        "ja": "赤坂見附・永田町",
+        "en": "Akasaka-Mitsuke / Nagatacho"
+      },
+      "center": [
+        35.6776,
+        139.7385
+      ],
+      "bbox": [
+        35.6715,
+        139.733,
+        35.682,
+        139.7485
+      ],
+      "$comment": [
+        "Four named stations that are one place to walk through: Akasaka-Mitsuke,",
+        "Nagatacho, Kokkai-gijidomae and Tameike-sanno. Nine platforms, seven",
+        "lines, and no two of the four share a name - which is exactly why it is",
+        "worth modelling. Nothing about the naming tells you they are joined.",
+        "",
+        "The trick at Akasaka-Mitsuke is that Ginza and Marunouchi are stacked on",
+        "two island platforms rather than sitting side by side: outbound Ginza and",
+        "outbound Marunouchi share the upper island, inbound share the lower, so a",
+        "cross-platform change between two different lines is a step sideways and",
+        "a change between the two directions of one line is a flight of stairs."
+      ],
+      "subAreas": [
+        {
+          "id": "mitsuke-ginza",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "赤坂見附 (東京メトロ銀座線)"
+          ],
+          "note": "G-05, sharing its two islands with Marunouchi one direction at a time"
+        },
+        {
+          "id": "mitsuke-marunouchi",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "赤坂見附 (東京メトロ丸ノ内線)"
+          ],
+          "note": "M-13, the other half of the same two islands"
+        },
+        {
+          "id": "nagatacho-hanzomon",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "永田町 (東京メトロ半蔵門線)"
+          ],
+          "note": "Z-04"
+        },
+        {
+          "id": "nagatacho-yurakucho",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "永田町 (東京メトロ有楽町線)"
+          ],
+          "note": "Y-16"
+        },
+        {
+          "id": "nagatacho-namboku",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "永田町 (東京メトロ南北線)"
+          ],
+          "note": "N-07"
+        },
+        {
+          "id": "kokkai-marunouchi",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "国会議事堂前 (東京メトロ丸ノ内線)"
+          ],
+          "note": "M-14"
+        },
+        {
+          "id": "kokkai-chiyoda",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "国会議事堂前 (東京メトロ千代田線)"
+          ],
+          "note": "C-07, the deepest here at about -32 m"
+        },
+        {
+          "id": "tameike-ginza",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "溜池山王 (東京メトロ銀座線)"
+          ],
+          "note": "G-06"
+        },
+        {
+          "id": "tameike-namboku",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "溜池山王 (東京メトロ南北線)"
+          ],
+          "note": "N-06. Officially one station with Kokkai-gijidomae for transfers"
+        },
+        {
+          "id": "concourse",
+          "operator": "shared",
+          "kind": "passage",
+          "note": "The passages that make four stations one walk"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "akasaka",
+          "reason": "Chiyoda 赤坂 (C-06). Half a kilometre south-west and reached only at street level.",
+          "osmStopArea": [
+            "赤坂駅"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ikebukuro",
+      "title": {
+        "ja": "池袋駅",
+        "en": "Ikebukuro Station"
+      },
+      "center": [
+        35.7295,
+        139.7109
+      ],
+      "bbox": [
+        35.725,
+        139.706,
+        35.735,
+        139.718
+      ],
+      "$comment": [
+        "Three private railways and a JR terminal end here, plus three Metro",
+        "lines, and unlike Shibuya nothing is shared: eight sets of platforms,",
+        "each its own. What makes it one complex is the underground concourse",
+        "under the JR tracks, which every one of them opens onto.",
+        "",
+        "Tobu and Seibu are on opposite sides, and each has its own department",
+        "store built over the terminus - which is the usual arrangement for a",
+        "private railway terminus in Tokyo and is why the model here is as much",
+        "shop as station above ground."
+      ],
+      "subAreas": [
+        {
+          "id": "jr",
+          "operator": "JR East",
+          "kind": "station",
+          "osmStopAreaOperator": [
+            "池袋|東日本旅客鉄道"
+          ],
+          "note": "Yamanote, Saikyo and Shonan-Shinjuku"
+        },
+        {
+          "id": "tobu",
+          "operator": "Tobu",
+          "kind": "station",
+          "osmStopArea": [
+            "池袋 (東武東上線)"
+          ],
+          "note": "Tojo Line terminus, west side"
+        },
+        {
+          "id": "seibu",
+          "operator": "Seibu",
+          "kind": "station",
+          "osmStopArea": [
+            "池袋 (西武池袋線)"
+          ],
+          "note": "Ikebukuro Line terminus, east side"
+        },
+        {
+          "id": "metro-marunouchi",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "池袋 (東京メトロ丸ノ内線)"
+          ],
+          "note": "M-25, the terminus"
+        },
+        {
+          "id": "metro-yurakucho",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "池袋 (東京メトロ有楽町線)"
+          ],
+          "note": "Y-09"
+        },
+        {
+          "id": "metro-fukutoshin",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "池袋 (東京メトロ副都心線)"
+          ],
+          "note": "F-09"
+        },
+        {
+          "id": "bus",
+          "operator": "several",
+          "kind": "terminal",
+          "osmStopArea": [
+            "池袋駅西口 (バス)"
+          ],
+          "note": "The west exit stands"
+        },
+        {
+          "id": "concourse",
+          "operator": "shared",
+          "kind": "passage",
+          "note": "The underground concourse and the two department stores built over the termini"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "higashi-ikebukuro",
+          "reason": "Yurakucho 東池袋 (Y-10). About a kilometre east and not walkable underground from Ikebukuro.",
+          "osmStopArea": [
+            "東池袋"
+          ]
+        }
+      ]
     }
   ]
 }

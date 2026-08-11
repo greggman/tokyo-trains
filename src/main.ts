@@ -185,7 +185,13 @@ const XRAY_STYLE: Record<
  * Each is an authored model with its own bbox and sub-areas; see
  * data/curated/complexes.json.
  */
-const COMPLEXES = ['shinjuku', 'shibuya', 'tokyo'];
+const COMPLEXES = [
+  'shinjuku',
+  'shibuya',
+  'tokyo',
+  'akasaka-mitsuke',
+  'ikebukuro',
+];
 
 interface ComplexManifest {
   kind: 'complex';

@@ -467,7 +467,13 @@ async function main(): Promise<void> {
   let complexesWithDepth = 0;
   // Every modelled complex contributes depth hints, so a line dives to the right
   // platform wherever we have a model for it.
-  for (const complexId of ['shinjuku', 'shibuya', 'tokyo']) {
+  for (const complexId of [
+    'shinjuku',
+    'shibuya',
+    'tokyo',
+    'akasaka-mitsuke',
+    'ikebukuro',
+  ]) {
     let osm: {elements: never[]};
     try {
       osm = JSON.parse(

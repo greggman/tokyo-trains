@@ -82,6 +82,27 @@
         "roughly -30 m; OSM puts them at level -5, which is close enough."
       ],
       "subAreas": {}
+    },
+    "akasaka-mitsuke": {
+      "$comment": [
+        "No overrides. Anchors against published depths:",
+        "  level -2 -> -11.0 m : Ginza 赤坂見附 (G-05), published approx -10 m",
+        "  level -4 -> -22.0 m : Yurakucho 永田町 (Y-16), published approx -22 m",
+        "  level -6 -> -33.0 m : Chiyoda 国会議事堂前 (C-07), published approx -32 m",
+        "The Chiyoda platform is the deepest in the Tokyo Metro network at the time",
+        "of writing, so it is the useful check that the scale holds at the bottom."
+      ],
+      "subAreas": {}
+    },
+    "ikebukuro": {
+      "$comment": [
+        "No overrides. Anchors:",
+        "  level  0 -> 0 m     : JR, Tobu and Seibu platforms, all at grade",
+        "  level -2 -> -11.0 m : Marunouchi 池袋 (M-25), published approx -10 m",
+        "  level -3 -> -16.5 m : Yurakucho 池袋 (Y-09), published approx -16 m",
+        "  level -4 -> -22.0 m : Fukutoshin 池袋 (F-09), published approx -21 m"
+      ],
+      "subAreas": {}
     }
   }
 }

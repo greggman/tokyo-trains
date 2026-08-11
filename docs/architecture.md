@@ -224,19 +224,28 @@ named (Yokohama's 1号線 and 3号線 are together the Blue Line, which no match
 `labelJa` on the basemap styles covers the other direction. Tests assert both columns are complete,
 so a half-translated panel fails the build rather than shipping.
 
-**A complex is a walkable volume, and its extent is authored.** Three are modelled, and they are
+**A complex is a walkable volume, and its extent is authored.** Five are modelled, and they are
 very different shapes. Shinjuku sprawls across ten operators. Shibuya is a 42 m *stack*, from the
 Ginza Line on a viaduct at +15 m down to Fukutoshin at −27.5 m, and two of its railways have no
 platforms of their own — Hanzōmon shares an island with Tōkyū Den-en-toshi, Fukutoshin with Tōkyū
 Tōyoko — so its sub-areas are keyed on the platform, not the operator. Tokyo is 2.4 km of
 continuous underground walk: Ōtemachi → Tokyo → Nijūbashimae → Hibiya → Yūrakuchō → Ginza →
-Higashi-Ginza, six named stations and fifteen platforms.
+Higashi-Ginza, six named stations and fifteen platforms. Akasaka-Mitsuke joins four stations that
+share no name at all — Akasaka-Mitsuke, Nagatachō, Kokkai-gijidōmae and Tameike-sannō — with Ginza
+and Marunouchi stacked on two islands so that a change between two *lines* is a step sideways and a
+change between the two *directions* of one line is a flight of stairs. Ikebukuro is the plain case:
+eight sets of platforms, nothing shared, joined by one concourse under the JR tracks.
 
 Getting them in needed three things OSM makes awkward:
 
 - **Platforms mapped as multipolygon relations.** The tags sit on the relation and the member ways
   carry nothing, so JR Shibuya's islands were invisible. Ways now inherit from a multipolygon they
   bound.
+- **Platforms with no `level` at all.** None of the JR, Tōbu or Seibu platforms at Ikebukuro carries
+  one — they are all at grade and the mappers left it implicit — so the three biggest railways there
+  contributed nothing. Track and platforms now default to ground; walls and corridors still do not,
+  because for those a missing level means unmapped, and guessing would put an underground passage on
+  the street.
 - **Stop areas that list no ways.** Shibuya's JR stop area lists sixteen nodes and no ways, and the
   platforms carry no operator or name. An unclaimed platform is attributed to the nearest stop
   area's own nodes — but only for sub-areas the relations gave nothing, because proximity is weak

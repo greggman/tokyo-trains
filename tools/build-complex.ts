@@ -705,6 +705,7 @@ async function main(): Promise<void> {
     const bump = (k: string) => counts.set(k, (counts.get(k) ?? 0) + 1);
     let skippedNoLevel = 0;
     let skippedOutside = 0;
+    let assumedGround = 0;
 
     const [south, west, north, east] = complex.bbox;
     const inBbox = (lat: number, lon: number) =>
@@ -732,12 +733,24 @@ async function main(): Promise<void> {
       // Above about +3 the geometry stops being station and becomes department
       // store: Lumine and Mylord are mapped up to level 9, which adds 45 m of
       // retail floors on top of the thing we are trying to show.
-      const wayLevels = parseLevels(tags['level'] ?? tags['layer']).filter(
+      let wayLevels = parseLevels(tags['level'] ?? tags['layer']).filter(
         L => L <= MAX_LEVEL,
       );
       if (wayLevels.length === 0) {
-        skippedNoLevel++;
-        continue;
+        // Track and platforms default to ground; everything else is skipped.
+        //
+        // At Ikebukuro none of the JR, Tobu or Seibu platforms carries a level
+        // at all — they are all at grade, and the mappers left it implicit —
+        // so the three biggest railways in the complex contributed nothing.
+        // For a platform or a rail, absent means ground and that is nearly
+        // always right. For a wall or a corridor it means unmapped, and
+        // guessing would put an underground passage on the street.
+        if (category !== 'platform' && category !== 'rail') {
+          skippedNoLevel++;
+          continue;
+        }
+        wayLevels = [0];
+        assumedGround++;
       }
 
       // Overpass returns whole ways whose nodes were pulled in by recursion, so a
@@ -985,6 +998,12 @@ async function main(): Promise<void> {
       `  ${ways.size} unique ways in; skipped ${skippedNoLevel} with no level, ` +
         `${skippedOutside} outside the complex`,
     );
+    if (assumedGround > 0) {
+      log(
+        `  ${assumedGround} platforms and tracks assumed to be at ground ` +
+          'level; they carry no level tag',
+      );
+    }
     if (droppedExcluded > 0) {
       log(
         `  ${droppedExcluded} ways dropped: they belong to a station the ` +

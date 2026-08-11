@@ -43,6 +43,16 @@ export const COMPLEXES: ComplexBbox[] = [
     bbox: [35.6685, 139.7575, 35.6905, 139.772],
     note: 'Otemachi (N) to Higashi-Ginza (S), Hibiya (W) to Yaesu (E)',
   },
+  {
+    id: 'akasaka-mitsuke',
+    bbox: [35.6715, 139.733, 35.682, 139.7485],
+    note: 'Akasaka-Mitsuke, Nagatacho and Kokkai-gijidomae, joined underground',
+  },
+  {
+    id: 'ikebukuro',
+    bbox: [35.725, 139.706, 35.735, 139.718],
+    note: 'JR, Tobu Tojo, Seibu Ikebukuro and three Metro lines',
+  },
 ];
 
 /**

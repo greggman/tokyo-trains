@@ -78,7 +78,7 @@ export class AppUi {
         <div class="count"></div>
       </div>
       <div class="panel places">
-        <span class="complexes"></span>
+        <select class="complexes" aria-label="Fly to a station complex"></select>
         <button class="focus-network">Whole network</button>
         <button class="about" title="What this map gets wrong">?</button>
       </div>
@@ -211,16 +211,32 @@ export class AppUi {
     titles: Array<{ja: string; en: string}>,
     onFocus: (index: number) => void,
   ): void {
-    const host = document.querySelector('.places .complexes');
+    const host =
+      document.querySelector<HTMLSelectElement>('.places .complexes');
     if (!host) return;
     host.innerHTML = '';
+
+    // A list, not a row of buttons. Three fitted; five do not, and the number
+    // only goes up. The first entry is a label rather than a destination, so
+    // the control reads as a prompt when nothing has been chosen.
+    const prompt = document.createElement('option');
+    prompt.value = '';
+    this.named.push({el: prompt, ja: '駅を選ぶ', en: 'Fly to a station…'});
+    prompt.textContent = nameIn(this.language, '駅を選ぶ', 'Fly to a station…');
+    host.appendChild(prompt);
+
     titles.forEach((title, index) => {
-      const button = document.createElement('button');
-      button.className = 'focus-complex';
-      this.named.push({el: button, ja: title.ja, en: title.en});
-      button.textContent = nameIn(this.language, title.ja, title.en);
-      button.addEventListener('click', () => onFocus(index));
-      host.appendChild(button);
+      const option = document.createElement('option');
+      option.value = String(index);
+      option.className = 'focus-complex';
+      this.named.push({el: option, ja: title.ja, en: title.en});
+      option.textContent = nameIn(this.language, title.ja, title.en);
+      host.appendChild(option);
+    });
+
+    host.addEventListener('change', () => {
+      if (host.value === '') return;
+      onFocus(Number(host.value));
     });
   }
 
