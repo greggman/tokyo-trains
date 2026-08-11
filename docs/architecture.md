@@ -381,9 +381,16 @@ passage or the main east–west concourse.
 feature in OSM defaults to level 0 — so accepting it dragged in 108 sidewalks, 63 pedestrian
 crossings and 60 unroofed paths, including the painted crossing outside the east exit, which is
 famous and is a piece of road. Being indoors, in a tunnel or under cover is evidence; being at
-ground level is not. Steps are the exception and are kept regardless, because the stairs from
-pavement to subway entrance are usually tagged as neither and dropping them would sever every
-entrance from its concourse.
+ground level is not.
+
+**Stairs are the awkward case.** The flight from pavement to subway entrance is usually tagged
+neither indoor nor tunnel, so requiring enclosure would sever every entrance from its concourse —
+but exempting stairs entirely admitted the outdoor flight between Sakura Stage and Fukuras at
+Shibuya, which is a piece of street. A stair is kept if it is enclosed *or* reaches a negative
+level, which is what an entrance stair does and what a flight between two plazas does not; a
+`bridge` is outdoors by definition and never kept. The cost is that an above-ground stair genuinely
+inside a station but not tagged `indoor` is dropped with the street ones, because nothing in the
+data separates them.
 
 **A stairway is one object spanning two floors.** Emitting a way once per level in its `level` tag
 laid the same flight flat on each of them, which is why stairs did not look like stairs. A flight is

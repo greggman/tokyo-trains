@@ -53,16 +53,33 @@ suite('what belongs to a station complex', () => {
     assert.equal(classify({railway: 'platform'}), 'platform');
     assert.equal(classify({public_transport: 'platform'}), 'platform');
     assert.equal(classify({railway: 'subway_entrance'}), 'entrance');
-    assert.equal(classify({highway: 'steps'}), 'steps');
+    assert.equal(classify({highway: 'steps', level: '-1;0'}), 'steps');
     assert.equal(classify({railway: 'subway'}), 'rail');
     assert.equal(classify({indoor: 'room'}), 'floor');
     assert.equal(classify({}), null);
   });
 
-  test('steps are kept even at street level', () => {
-    // The stairs down from the pavement into a subway entrance are usually
-    // tagged neither indoor nor tunnel, and dropping them would sever every
-    // entrance from the concourse it leads to.
-    assert.equal(classify({highway: 'steps', level: '0'}), 'steps');
+  test('stairs into a station are kept; stairs in the street are not', () => {
+    // The flight from pavement to subway entrance is usually tagged neither
+    // indoor nor tunnel, so dropping every unenclosed stair would sever each
+    // entrance from its concourse. Going below ground is what distinguishes it.
+    assert.equal(classify({highway: 'steps', level: '-1;0'}), 'steps');
+    assert.equal(classify({highway: 'steps', level: '-2'}), 'steps');
+    assert.equal(
+      classify({highway: 'steps', indoor: 'yes', level: '1'}),
+      'steps',
+    );
+
+    // And what is left is the street: the outdoor flight between Sakura Stage
+    // and Fukuras at Shibuya is `level=0;1` and nothing else.
+    assert.equal(classify({highway: 'steps', level: '0;1'}), null);
+    assert.equal(classify({highway: 'steps', level: '0'}), null);
+    assert.equal(classify({highway: 'steps'}), null);
+
+    // A bridge is outdoors by definition, whatever else it claims.
+    assert.equal(
+      classify({highway: 'steps', bridge: 'yes', level: '-1'}),
+      null,
+    );
   });
 });

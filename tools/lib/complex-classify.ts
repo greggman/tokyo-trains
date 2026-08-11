@@ -7,6 +7,30 @@
  * well and simply is not part of the building.
  */
 
+/**
+ * Parse a `level` value; ranges like "-1-0" and lists like "0;1" both appear.
+ *
+ * Duplicated from build-complex.ts rather than shared, because the classifier is
+ * imported by tests that must not pull in the whole builder.
+ */
+function parseLevels(value: string | undefined): number[] {
+  if (value === undefined) return [];
+  const out: number[] = [];
+  for (const part of value.split(';')) {
+    const trimmed = part.trim();
+    const range = /^(-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)$/.exec(trimmed);
+    if (range) {
+      const a = Number(range[1]);
+      const b = Number(range[2]);
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) out.push(i);
+      continue;
+    }
+    const n = Number(trimmed);
+    if (Number.isFinite(n)) out.push(n);
+  }
+  return out;
+}
+
 export type Category =
   | 'wall'
   | 'floor'
@@ -34,7 +58,28 @@ export function classify(tags: Record<string, string>): Category | null {
   }
   if (tags['railway'] === 'subway_entrance' || tags['entrance'])
     return 'entrance';
-  if (tags['highway'] === 'steps') return 'steps';
+  if (tags['highway'] === 'steps') {
+    // Stairs into a station, not stairs in the street.
+    //
+    // These used to be kept unconditionally, because the flight from pavement
+    // to subway entrance is usually tagged neither indoor nor tunnel and
+    // dropping it would sever every entrance from its concourse. But that also
+    // admitted the outdoor steps between Sakura Stage and Fukuras at Shibuya,
+    // which are a piece of street.
+    //
+    // A bridge is outdoors by definition. Otherwise: enclosed counts, and so
+    // does going below ground, which is what an entrance stair does and what
+    // a flight between two plazas does not.
+    if (tags['bridge'] !== undefined) return null;
+    const enclosed =
+      tags['indoor'] !== undefined ||
+      tags['tunnel'] !== undefined ||
+      tags['covered'] === 'yes';
+    const descends = parseLevels(tags['level'] ?? tags['layer']).some(
+      l => l < 0,
+    );
+    return enclosed || descends ? 'steps' : null;
+  }
   if (
     tags['railway'] === 'rail' ||
     tags['railway'] === 'subway' ||

@@ -897,6 +897,47 @@ async function main(): Promise<void> {
       }
     }
 
+    // --- Entrances -----------------------------------------------------------
+    //
+    // Mapped as nodes, almost always. The builder reads ways, so every one of
+    // them was invisible — 25 at Shibuya, including the New South Exit, which
+    // is how the omission was noticed. An entrance is the most useful mark on
+    // the whole model: it is where you get in.
+    //
+    // Drawn as a short post with a cross-bar, because a node has no extent and
+    // a single point would not be visible at all.
+    let entrances = 0;
+    for (const node of nodes.values()) {
+      const tags = node.tags ?? {};
+      const isEntrance =
+        tags['railway'] === 'subway_entrance' ||
+        tags['railway'] === 'train_station_entrance' ||
+        tags['entrance'] !== undefined;
+      if (!isEntrance) continue;
+      if (!inBbox(node.lat, node.lon)) continue;
+
+      const here = geoToEnu(node.lat, node.lon);
+      if (excludedAnchors.length > 0 && nearestIsExcluded([[here.x, here.z]])) {
+        continue;
+      }
+
+      const subId = stopAreaOf.get(node.id) ?? fallback;
+      if (!subAreaIds.includes(subId)) continue;
+
+      const levelsHere = parseLevels(tags['level'] ?? tags['layer']);
+      const floor = levelToMetres(levelsHere[0] ?? 0, subId);
+      const top = floor + EXTRUSION.entrance.top;
+      const mesh = bucketOf(subId, 'entrance');
+      mesh.edge(here.x, floor, here.z, here.x, top, here.z);
+      // A bar across the top, so it reads as a marker rather than a stray line.
+      const arm = 1.6;
+      mesh.edge(here.x - arm, top, here.z, here.x + arm, top, here.z);
+      mesh.edge(here.x, top, here.z - arm, here.x, top, here.z + arm);
+      entrances++;
+      bump(`${subId}|entrance`);
+    }
+    if (entrances > 0) log(`  ${entrances} entrances`);
+
     // --- Pack ----------------------------------------------------------------
     interface Part {
       subArea: string;
@@ -998,6 +1039,7 @@ async function main(): Promise<void> {
       `  ${ways.size} unique ways in; skipped ${skippedNoLevel} with no level, ` +
         `${skippedOutside} outside the complex`,
     );
+
     if (assumedGround > 0) {
       log(
         `  ${assumedGround} platforms and tracks assumed to be at ground ` +
