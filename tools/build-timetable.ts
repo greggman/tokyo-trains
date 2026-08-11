@@ -1322,6 +1322,13 @@ async function main(): Promise<void> {
 
   log('');
   log(`Wrote ${outPath}`);
+  if (rejectedOrdering.length > 0) {
+    // Collected since the ordering check was written and never printed, which
+    // made "why is this line track-only?" unanswerable without a debugger.
+    log(`  ${rejectedOrdering.length} lines had their station order rejected:`);
+    for (const reason of rejectedOrdering) log(`      ${reason}`);
+  }
+
   const trackOnly = railwayOut.filter(r => !r.hasService).length;
   const published = railwayOut.length - syntheticCount - trackOnly;
   log(
