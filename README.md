@@ -58,6 +58,11 @@ unticked box means *no opinion*, so nothing ticked shows everything, and a ticke
 to its own ticked lines as soon as there are any — you never have to untick the company first.
 Trains, station markers and labels all follow the filter; the coastline does not.
 
+
+The clock opens at the current time and runs at **×60**, a minute a second. Real time is the honest
+default and the wrong one: at network zoom a train covers about a third of a pixel per second, so
+the map looks like a still image of a railway. `now` snaps back to real time at ×1.
+
 **Mouse:** drag to pan, shift-drag (or right-drag) to orbit, wheel to zoom toward the pointer.
 
 **Touch:** one finger pans; **double-tap and slide** zooms one-handed, down to zoom in; two fingers

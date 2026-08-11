@@ -628,7 +628,27 @@ async function main(): Promise<void> {
 
   // --- Clock -----------------------------------------------------------------
   const now = toServiceMoment(new Date());
-  const clock: ClockState = {sec: now.sec, day: now.day, rate: 1, live: true};
+  /**
+   * Opens at the current time, running at a minute a second.
+   *
+   * Real time is the honest default and the wrong one. At network zoom the
+   * whole region is 42 km across, so a train covers about a third of a pixel
+   * per second: the map looks like a still image of a railway rather than a
+   * railway. Sixty times makes it obviously alive in the first second, which is
+   * the only second most people give it.
+   *
+   * The cost is drift — a minute of watching puts the clock an hour out — and
+   * that is acceptable here in a way it would not be for a departure board: 141
+   * of the 147 lines are running invented schedules anyway, so "now" was never
+   * the claim. The clock is on screen, the rate is shown, and `now` snaps back
+   * to real time at ×1.
+   */
+  const clock: ClockState = {
+    sec: now.sec,
+    day: now.day,
+    rate: 60,
+    live: false,
+  };
 
   const ui = new AppUi(
     document.querySelector<HTMLElement>('#ui')!,
