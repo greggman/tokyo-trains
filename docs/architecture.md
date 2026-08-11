@@ -331,9 +331,9 @@ So the extruder emits, per feature:
 | Category | Drawn as |
 | --- | --- |
 | `wall` | its line at floor and at ceiling, tied by verticals every 6 m |
-| `platform` | a **prism** — outline at floor and at 1.1 m, tied at every corner |
-| `footway` | a **ribbon** — both edges 1.8 m out, tied across every 7 m |
-| `steps` | a ribbon 1.5 m wide, tied every 1.4 m so the ties read as treads |
+| `platform` | a **prism** where mapped as a footprint, a 5 m ribbon 1.1 m high where mapped as an edge |
+| `footway` | a **tube** — both edges 1.8 m out, a ceiling at 2.4 m, tied and propped every 7 m |
+| `steps` | a **flight** climbing between the two floors it joins, treads every 1.4 m |
 | `floor` | outline on its floor |
 | `rail` | the source line, which is what it is on the ground too |
 
@@ -348,6 +348,20 @@ famous and is a piece of road. Being indoors, in a tunnel or under cover is evid
 ground level is not. Steps are the exception and are kept regardless, because the stairs from
 pavement to subway entrance are usually tagged as neither and dropping them would sever every
 entrance from its concourse.
+
+**A stairway is one object spanning two floors.** Emitting a way once per level in its `level` tag
+laid the same flight flat on each of them, which is why stairs did not look like stairs. A flight is
+now drawn once, ramping between its lowest and highest floor; `incline` says which way its own
+direction climbs, and the 105 escalators (`conveying`) get no treads, so the two are
+distinguishable.
+
+**The bbox is a statement, and the model stops at it.** Runs used to carry one node of overshoot
+past the boundary so a way reached the edge rather than stopping short. That pushed track and
+passages up to 90 m beyond — close enough to Tochomae and Nishi-Shinjuku to present them as part of
+Shinjuku, which is the one thing the boundary exists to deny. The complex also publishes
+`memberStations`, taken from the curated sub-area list, and the label layer names nothing else
+inside the footprint while the complex is the subject. Zoomed out, Tochomae is a station like any
+other and gets its name back.
 
 **Circulation is classified before rooms.** A way with `highway=footway` is a path, and `indoor=yes`
 on it says the path is inside — not that it is a room. Testing `indoor` first put the 77 indoor

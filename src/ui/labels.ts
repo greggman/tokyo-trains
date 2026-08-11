@@ -107,6 +107,15 @@ export class StationLabels {
   /** Screen rectangles the UI already owns; nothing is labelled underneath one. */
   private obstacles: DOMRect[] = [];
 
+  private complexMembers = new Set<string>();
+  private complexBounds: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  } | null = null;
+  private complexOpacity = 0;
+
   constructor(host: HTMLElement) {
     this.host = host;
   }
@@ -140,6 +149,29 @@ export class StationLabels {
   /** Restrict labels to areas served by at least one of these railways. */
   setVisibleRailways(railways: Set<number> | null): void {
     this.visibleRailways = railways;
+  }
+
+  /**
+   * The stations a complex contains, and the ground it covers.
+   *
+   * Inside that footprint only these are named. Tochomae and Nishi-Shinjuku sit
+   * a couple of hundred metres from Shinjuku and are not connected to it
+   * underground; labelling them while the complex fills the screen presents them
+   * as parts of it. Membership is hand-authored, because walkable connectivity
+   * cannot be inferred from distance — which is exactly why those two are the
+   * standing example.
+   */
+  setComplex(
+    members: string[],
+    bounds: {minX: number; maxX: number; minZ: number; maxZ: number},
+  ): void {
+    this.complexMembers = new Set(members);
+    this.complexBounds = bounds;
+  }
+
+  /** 0 at network zoom, 1 inside the complex. Gates the rule above. */
+  setComplexOpacity(opacity: number): void {
+    this.complexOpacity = opacity;
   }
 
   private element(index: number): HTMLElement {
@@ -184,6 +216,8 @@ export class StationLabels {
       ) {
         continue;
       }
+
+      if (this.outsideComplex(area)) continue;
 
       const dx = area.x - eyeX;
       const dz = area.z - eyeZ;
@@ -282,6 +316,26 @@ export class StationLabels {
       const el = this.pool[i]!;
       if (el.style.display !== 'none') el.style.display = 'none';
     }
+  }
+
+  /**
+   * Is this station standing inside the complex without belonging to it?
+   *
+   * Only while the complex is actually the subject. Zoomed out, Tochomae is a
+   * station like any other and deserves its name.
+   */
+  private outsideComplex(area: StationArea): boolean {
+    const bounds = this.complexBounds;
+    if (!bounds || this.complexOpacity < 0.5) return false;
+    // A margin, because the boundary is drawn around the structure and a
+    // station's marker sits at the centroid of its platforms.
+    const margin = 250;
+    const inside =
+      area.x > bounds.minX - margin &&
+      area.x < bounds.maxX + margin &&
+      area.z > bounds.minZ - margin &&
+      area.z < bounds.maxZ + margin;
+    return inside && !this.complexMembers.has(area.ja);
   }
 
   /**

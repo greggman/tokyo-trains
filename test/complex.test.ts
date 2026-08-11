@@ -26,6 +26,7 @@ interface Part {
 }
 
 interface ComplexManifest {
+  memberStations: string[];
   kind: 'complex';
   id: string;
   bounds: [number, number, number, number, number, number];
@@ -172,6 +173,97 @@ describe(
         next += part.segmentCount;
       }
       assert.equal(next, segments.length, 'parts do not cover every segment');
+    });
+
+    test('a stairway climbs between the floors it joins', async () => {
+      const file = await load();
+      const points = file.f32('points');
+      const segments = file.u32('segments');
+      const steps = file.manifest.parts.filter(p => p.category === 'steps');
+      assert.ok(steps.length > 0, 'no stairs at all');
+
+      // Emitting a flight once per level laid the same stairway flat on each of
+      // them, which is why stairs did not look like stairs. A flight now spans
+      // its two floors, so some of its segments must have a vertical component.
+      let inclined = 0;
+      let total = 0;
+      for (const part of steps) {
+        for (let i = 0; i < part.segmentCount; i++) {
+          const base = segments[part.segmentOffset + i]! * 3;
+          const rise = Math.abs(points[base + 4]! - points[base + 1]!);
+          const run = Math.hypot(
+            points[base + 3]! - points[base]!,
+            points[base + 5]! - points[base + 2]!,
+          );
+          total++;
+          if (rise > 0.2 && run > 0.2) inclined++;
+        }
+      }
+      assert.ok(
+        inclined / total > 0.2,
+        `only ${((inclined / total) * 100).toFixed(0)}% of step segments climb`,
+      );
+    });
+
+    test('corridors and platforms have height, not just width', async () => {
+      const file = await load();
+      const bounds = new Map(
+        file.manifest.parts.map(p => [
+          `${p.subArea}|${p.category}`,
+          p.maxY - p.minY,
+        ]),
+      );
+      // A corridor drawn as a flat ribbon is a plane, not a space. Both of these
+      // are extruded, so each part spans at least its own extrusion height even
+      // where every member sits on one floor.
+      const footway = bounds.get('concourse|footway');
+      assert.ok(
+        footway !== undefined && footway > 2,
+        `footway span ${footway}`,
+      );
+      for (const [key, span] of bounds) {
+        if (!key.endsWith('|platform')) continue;
+        assert.ok(span >= 1, `${key} is flat (${span?.toFixed(2)} m)`);
+      }
+    });
+
+    test('nothing is modelled outside the complex boundary', async () => {
+      const file = await load();
+      const points = file.f32('points');
+      const [minX, , minZ, maxX, , maxZ] = file.manifest.bounds;
+
+      // The bbox is the authored statement of what the complex is. Carrying a
+      // node of overshoot past it — so ways reached the edge rather than
+      // stopping short — pushed track and passages up to 90 m beyond, close
+      // enough to Tochomae and Nishi-Shinjuku to present them as members.
+      for (let i = 0; i < points.length; i += 3) {
+        assert.ok(
+          points[i]! >= minX - 0.5 && points[i]! <= maxX + 0.5,
+          `vertex at x=${points[i]} is outside [${minX}, ${maxX}]`,
+        );
+        assert.ok(
+          points[i + 2]! >= minZ - 0.5 && points[i + 2]! <= maxZ + 0.5,
+          `vertex at z=${points[i + 2]} is outside [${minZ}, ${maxZ}]`,
+        );
+      }
+    });
+
+    test('membership is what the curated file says, and nothing else', async () => {
+      const file = await load();
+      const members = file.manifest.memberStations;
+
+      // The premise of the whole complex model: walkable connectivity is
+      // hand-authored, never inferred from proximity. Tochomae is 90 m from the
+      // boundary and Nishi-Shinjuku 250 m, and neither connects underground.
+      for (const name of ['新宿', '新宿西口', '西武新宿', '新宿三丁目']) {
+        assert.ok(members.includes(name), `${name} should be a member`);
+      }
+      for (const name of ['都庁前', '西新宿']) {
+        assert.ok(
+          !members.includes(name),
+          `${name} is not part of the complex`,
+        );
+      }
     });
 
     test('no segment is degenerate', async () => {

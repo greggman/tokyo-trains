@@ -181,6 +181,8 @@ interface ComplexManifest {
   bounds: [number, number, number, number, number, number];
   subAreas: Array<{id: string; operator: string; kind: string; note: string}>;
   parts: ComplexPart[];
+  /** Stations this complex contains, by Japanese name. */
+  memberStations: string[];
   attribution: string[];
 }
 
@@ -474,6 +476,15 @@ async function main(): Promise<void> {
     document.querySelector<HTMLElement>('#labels')!,
   );
   labels.setAreas(stationAreas);
+  {
+    const [minX, , minZ, maxX, , maxZ] = complexFile.manifest.bounds;
+    labels.setComplex(complexFile.manifest.memberStations, {
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+    });
+  }
   labels.refreshObstacles();
   window.addEventListener('resize', () => labels.refreshObstacles());
   // A disclosure opening or closing resizes the legend, and the legend is by far
@@ -826,6 +837,7 @@ async function main(): Promise<void> {
       );
     renderer.complexOpacity = tier * tier * (3 - 2 * tier);
     renderer.focusDistance = d;
+    labels.setComplexOpacity(renderer.complexOpacity);
 
     const viewProj = camera.computeViewProj(width / height);
     renderer.render(

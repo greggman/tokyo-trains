@@ -108,7 +108,14 @@ const PLATFORM_EDGE_LIFT_M = 1.1;
 const HALF_WIDTH: Partial<Record<Category, number>> = {
   footway: 1.8,
   steps: 1.5,
+  // Only used for platforms mapped as a line rather than a footprint — an edge
+  // rather than an area. Shinjuku-sanchome's three platforms are all like this,
+  // and drew as bare strokes while every closed platform got a solid.
+  platform: 2.5,
 };
+
+/** Ceiling height of a passage, so a corridor is a volume and not a plate. */
+const CORRIDOR_HEIGHT_M = 2.4;
 
 /** Cross-tie spacing along a ribbon, per category. */
 const TIE_SPACING_M: Partial<Record<Category, number>> = {
@@ -216,12 +223,30 @@ class LineBuilder {
    */
   ribbon(
     coords: number[],
-    y: number,
+    yStart: number,
     halfWidth: number,
     tieEveryM: number,
+    options: {yEnd?: number; height?: number; ties?: boolean} = {},
   ): void {
     const n = coords.length / 2;
     if (n < 2) return;
+
+    // Height along the run, so a stairway climbs between the two levels it
+    // joins instead of lying flat on one of them.
+    const yEnd = options.yEnd ?? yStart;
+    const total: number[] = [0];
+    for (let i = 1; i < n; i++) {
+      total.push(
+        total[i - 1]! +
+          Math.hypot(
+            coords[i * 2]! - coords[(i - 1) * 2]!,
+            coords[i * 2 + 1]! - coords[(i - 1) * 2 + 1]!,
+          ),
+      );
+    }
+    const run = total[n - 1]!;
+    const heightAt = (i: number) =>
+      run > 1e-6 ? yStart + (yEnd - yStart) * (total[i]! / run) : yStart;
 
     const left: number[] = [];
     const right: number[] = [];
@@ -246,10 +271,28 @@ class LineBuilder {
       right.push(coords[i * 2]! - nx, coords[i * 2 + 1]! - nz);
     }
 
-    this.polyline(left, y);
-    this.polyline(right, y);
+    // Both edges, at floor and — where the space has a ceiling — again above it,
+    // so a corridor is a volume you could walk through rather than a flat plate.
+    const height = options.height ?? 0;
+    const rails = (offset: number) => {
+      for (const side of [left, right]) {
+        for (let i = 0; i + 1 < n; i++) {
+          this.edge(
+            side[i * 2]!,
+            heightAt(i) + offset,
+            side[i * 2 + 1]!,
+            side[(i + 1) * 2]!,
+            heightAt(i + 1) + offset,
+            side[(i + 1) * 2 + 1]!,
+          );
+        }
+      }
+    };
+    rails(0);
+    if (height > 0) rails(height);
 
-    // Cross ties, and always at both ends so the ribbon reads as closed.
+    // Cross ties, and always at both ends so the ribbon reads as closed. On a
+    // stairway these land on the incline and read as treads.
     let since = Infinity;
     for (let i = 0; i < n; i++) {
       if (i > 0) {
@@ -258,17 +301,39 @@ class LineBuilder {
           coords[i * 2 + 1]! - coords[(i - 1) * 2 + 1]!,
         );
       }
-      if (i === 0 || i === n - 1 || since >= tieEveryM) {
+      const atEnd = i === 0 || i === n - 1;
+      if (!atEnd && (options.ties === false || since < tieEveryM)) continue;
+      const y = heightAt(i);
+      this.edge(
+        left[i * 2]!,
+        y,
+        left[i * 2 + 1]!,
+        right[i * 2]!,
+        y,
+        right[i * 2 + 1]!,
+      );
+      if (height > 0) {
         this.edge(
           left[i * 2]!,
-          y,
+          y + height,
           left[i * 2 + 1]!,
           right[i * 2]!,
-          y,
+          y + height,
           right[i * 2 + 1]!,
         );
-        since = 0;
+        // Uprights at the same stations, tying floor to ceiling.
+        for (const side of [left, right]) {
+          this.edge(
+            side[i * 2]!,
+            y,
+            side[i * 2 + 1]!,
+            side[i * 2]!,
+            y + height,
+            side[i * 2 + 1]!,
+          );
+        }
       }
+      since = 0;
     }
   }
 
@@ -486,8 +551,14 @@ async function main(): Promise<void> {
       };
 
       // Closed areas are small enough to keep whole or drop whole; open ways are
-      // split into the runs that lie inside, with one point of overshoot so they
-      // reach the boundary instead of stopping short of it.
+      // split into the runs that lie inside.
+      //
+      // Strictly inside. An earlier version carried one node of overshoot at
+      // each end so a way reached the boundary rather than stopping short of it,
+      // and that pushed track and passages up to 90 m past the authored edge —
+      // close enough to Tochomae and Nishi-Shinjuku to look as though those
+      // stations were part of the complex, which is the one thing the bbox
+      // exists to say they are not.
       let runs: number[][];
       if (closed) {
         if (!wayNodes.every(n => inBbox(n.lat, n.lon))) {
@@ -498,18 +569,14 @@ async function main(): Promise<void> {
       } else {
         runs = [];
         let current: number[] | null = null;
-        for (let i = 0; i < wayNodes.length; i++) {
-          const n = wayNodes[i]!;
+        for (const n of wayNodes) {
           if (inBbox(n.lat, n.lon)) {
             if (!current) {
               current = [];
-              const prev = wayNodes[i - 1];
-              if (prev) current.push(...project(prev));
               runs.push(current);
             }
             current.push(...project(n));
-          } else if (current) {
-            current.push(...project(n));
+          } else {
             current = null;
           }
         }
@@ -524,20 +591,53 @@ async function main(): Promise<void> {
           const top = floor + extent.top;
 
           const halfWidth = HALF_WIDTH[category];
+          if (category === 'steps') continue; // handled once, below, as a flight
           if (category === 'wall') {
             mesh.wall(coords, base, top, WALL_TIE_SPACING_M);
-          } else if (category === 'platform' && closed) {
+          } else if (category === 'platform') {
             // A slab with height, so a train pulls up alongside something.
-            mesh.prism(coords, top, top + PLATFORM_EDGE_LIFT_M);
+            if (closed) {
+              mesh.prism(coords, top, top + PLATFORM_EDGE_LIFT_M);
+            } else {
+              mesh.ribbon(coords, top, HALF_WIDTH.platform!, 8, {
+                height: PLATFORM_EDGE_LIFT_M,
+              });
+            }
           } else if (closed && category === 'floor') {
             mesh.polyline(coords, top, true);
           } else if (halfWidth !== undefined) {
             // Circulation is a centreline in OSM and a space in life.
-            mesh.ribbon(coords, top, halfWidth, TIE_SPACING_M[category] ?? 6);
+            mesh.ribbon(coords, top, halfWidth, TIE_SPACING_M[category] ?? 6, {
+              height: CORRIDOR_HEIGHT_M,
+            });
           } else {
             // Track stays a line: it is one in the source and one on the ground.
             mesh.polyline(coords, top);
           }
+          bump(`${subId}|${category}`);
+        }
+
+        // A stairway is one object spanning two floors, not one drawing per
+        // floor. Emitting it per level laid the same flight flat on each,
+        // which is why stairs did not look like stairs.
+        if (category === 'steps') {
+          const floors = wayLevels.map(level => levelToMetres(level, subId));
+          const low = Math.min(...floors);
+          const high = Math.max(...floors);
+          // `incline` says which way the way's own direction climbs. Most
+          // flights here carry it; without it, assume it climbs, which at worst
+          // mirrors the flight between the right two floors.
+          const climbs = way.tags?.['incline'] !== 'down';
+          // An escalator is a moving ramp, so it gets no treads — which also
+          // makes the two distinguishable at a glance.
+          const escalator = way.tags?.['conveying'] !== undefined;
+          mesh.ribbon(
+            coords,
+            climbs ? low : high,
+            HALF_WIDTH.steps!,
+            TIE_SPACING_M.steps ?? 1.4,
+            {yEnd: climbs ? high : low, ties: !escalator},
+          );
           bump(`${subId}|${category}`);
         }
       }
@@ -614,6 +714,19 @@ async function main(): Promise<void> {
         title: complex.title,
         center: complex.center,
         bounds: [minX, minY, minZ, maxX, maxY, maxZ],
+        // The stations this complex contains, by name. Hand-authored via the
+        // sub-area list — walkable connectivity is not inferrable, which is the
+        // whole premise of the complex model — and published so the label layer
+        // can stop naming neighbours as though they were members.
+        memberStations: [
+          ...new Set(
+            complex.subAreas.flatMap(s =>
+              (s.osmStopArea ?? []).map(name =>
+                name.replace(/\s*[（(].*$/, '').trim(),
+              ),
+            ),
+          ),
+        ].filter(Boolean),
         subAreas: complex.subAreas.map(s => ({
           id: s.id,
           operator: s.operator,
