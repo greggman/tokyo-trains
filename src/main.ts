@@ -69,6 +69,15 @@ const TIER = {complexNear: 400, complexFar: 3000};
  */
 const CAR_VISIBLE_RANGE_M = 1600;
 
+/**
+ * How close the camera must be to a complex before it is drawn at all.
+ *
+ * Measured to the edge of its footprint rather than its centre — Tokyo's is
+ * 2.4 km long. Shinjuku and Shibuya are 3.4 km apart, so this keeps one off the
+ * horizon while the other is being read.
+ */
+const COMPLEX_VISIBLE_RANGE_M = 1400;
+
 /** Bounded so a pathological view cannot try to draw the whole network as boxes. */
 const MAX_CARS = 6000;
 
@@ -176,7 +185,7 @@ const XRAY_STYLE: Record<
  * Each is an authored model with its own bbox and sub-areas; see
  * data/curated/complexes.json.
  */
-const COMPLEXES = ['shinjuku', 'shibuya'];
+const COMPLEXES = ['shinjuku', 'shibuya', 'tokyo'];
 
 interface ComplexManifest {
   kind: 'complex';
@@ -490,9 +499,66 @@ async function main(): Promise<void> {
   );
 
   renderer.setLines(geometry);
-  renderer.setComplex(
-    mergeComplexGeometry(complexFiles.map(buildComplexGeometry)),
-  );
+  const complexGeometries = complexFiles.map(buildComplexGeometry);
+  const mergedComplex = mergeComplexGeometry(complexGeometries);
+  renderer.setComplex(mergedComplex);
+
+  /**
+   * Where each complex is, and which parts of the merged buffer are its own.
+   *
+   * They are kilometres apart and only one can be the subject at a time —
+   * Shinjuku on the horizon while you are reading Shibuya is clutter, and at
+   * Tokyo it is 6 km of it.
+   */
+  const complexRanges: Array<{
+    firstPart: number;
+    partCount: number;
+    bounds: {minX: number; maxX: number; minZ: number; maxZ: number};
+  }> = [];
+  {
+    let firstPart = 0;
+    for (let i = 0; i < complexGeometries.length; i++) {
+      const [minX, , minZ, maxX, , maxZ] = complexFiles[i]!.manifest.bounds;
+      complexRanges.push({
+        firstPart,
+        partCount: complexGeometries[i]!.parts.length,
+        bounds: {minX, maxX, minZ, maxZ},
+      });
+      firstPart += complexGeometries[i]!.parts.length;
+    }
+  }
+
+  /**
+   * Hide a distant complex by zeroing the alpha of its parts.
+   *
+   * Cheaper than a draw call per complex and needs no shader change: the x-ray
+   * is one instanced draw over all of them, and a part with no alpha contributes
+   * nothing to an additive pass.
+   */
+  const shownColors: F32 = new Float32Array(mergedComplex.partColors);
+  let shownMask = -1;
+  const updateComplexVisibility = (eyeX: number, eyeZ: number): void => {
+    let mask = 0;
+    for (let i = 0; i < complexRanges.length; i++) {
+      const {bounds} = complexRanges[i]!;
+      // Distance to the footprint, not to its centre: Tokyo's is 2.4 km long.
+      const dx = Math.max(bounds.minX - eyeX, 0, eyeX - bounds.maxX);
+      const dz = Math.max(bounds.minZ - eyeZ, 0, eyeZ - bounds.maxZ);
+      if (Math.hypot(dx, dz) < COMPLEX_VISIBLE_RANGE_M) mask |= 1 << i;
+    }
+    if (mask === shownMask) return;
+    shownMask = mask;
+    for (let i = 0; i < complexRanges.length; i++) {
+      const {firstPart, partCount} = complexRanges[i]!;
+      const shown = (mask & (1 << i)) !== 0;
+      for (let p = firstPart; p < firstPart + partCount; p++) {
+        shownColors[p * 4 + 3] = shown
+          ? mergedComplex.partColors[p * 4 + 3]!
+          : 0;
+      }
+    }
+    renderer.updateComplexStyles(shownColors, mergedComplex.partParams);
+  };
   renderer.initTrains(network.trainCount);
   renderer.initCars(MAX_CARS);
 
@@ -885,6 +951,7 @@ async function main(): Promise<void> {
     renderer.complexOpacity = tier * tier * (3 - 2 * tier);
     renderer.focusDistance = d;
     labels.setComplexOpacity(renderer.complexOpacity);
+    updateComplexVisibility(camera.current.targetX, camera.current.targetZ);
 
     const viewProj = camera.computeViewProj(width / height);
     renderer.render(

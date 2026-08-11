@@ -35,6 +35,14 @@ export const COMPLEXES: ComplexBbox[] = [
     bbox: [35.654, 139.6975, 35.662, 139.706],
     note: 'Keio Inokashira (W) to Hikarie (E), Miyamasuzaka (N) to Stream (S)',
   },
+  {
+    id: 'tokyo',
+    // The largest of the three by a wide margin: one continuous underground
+    // walk runs Otemachi - Tokyo - Nijubashimae - Hibiya - Ginza -
+    // Higashi-Ginza, about 2.4 km end to end.
+    bbox: [35.6685, 139.7575, 35.6905, 139.772],
+    note: 'Otemachi (N) to Higashi-Ginza (S), Hibiya (W) to Yaesu (E)',
+  },
 ];
 
 /**

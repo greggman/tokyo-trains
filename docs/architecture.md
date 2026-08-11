@@ -224,6 +224,33 @@ named (Yokohama's 1号線 and 3号線 are together the Blue Line, which no match
 `labelJa` on the basemap styles covers the other direction. Tests assert both columns are complete,
 so a half-translated panel fails the build rather than shipping.
 
+**A complex is a walkable volume, and its extent is authored.** Three are modelled, and they are
+very different shapes. Shinjuku sprawls across ten operators. Shibuya is a 42 m *stack*, from the
+Ginza Line on a viaduct at +15 m down to Fukutoshin at −27.5 m, and two of its railways have no
+platforms of their own — Hanzōmon shares an island with Tōkyū Den-en-toshi, Fukutoshin with Tōkyū
+Tōyoko — so its sub-areas are keyed on the platform, not the operator. Tokyo is 2.4 km of
+continuous underground walk: Ōtemachi → Tokyo → Nijūbashimae → Hibiya → Yūrakuchō → Ginza →
+Higashi-Ginza, six named stations and fifteen platforms.
+
+Getting them in needed three things OSM makes awkward:
+
+- **Platforms mapped as multipolygon relations.** The tags sit on the relation and the member ways
+  carry nothing, so JR Shibuya's islands were invisible. Ways now inherit from a multipolygon they
+  bound.
+- **Stop areas that list no ways.** Shibuya's JR stop area lists sixteen nodes and no ways, and the
+  platforms carry no operator or name. An unclaimed platform is attributed to the nearest stop
+  area's own nodes — but only for sub-areas the relations gave nothing, because proximity is weak
+  evidence where stations stack, and letting it add to a served sub-area put Toei Shinjuku's
+  platform in with Ōedo's.
+- **Names that repeat.** Four stop areas at Tokyo are called 東京, and the operator does not
+  separate them either, since JR East also runs Yūrakuchō and Shimbashi inside the same box. They
+  are keyed on name *and* operator.
+
+**Exclusions are as authored as inclusions**, and they have to be, because a box around a 2.4 km
+network contains stations that network does not reach. Naming an excluded station's stop area drops
+its platforms, and unattributed structure nearer to it than to any member goes with them —
+Ginza-itchome sits between Ginza and Higashi-Ginza, so no bounding box can leave it out.
+
 **Station areas.** Platforms cluster into one marker, which is what makes Shinjuku and Ikebukuro
 announce themselves at network zoom. Two rules govern it:
 

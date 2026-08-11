@@ -41,6 +41,8 @@ interface SubAreaSpec {
   operator: string;
   kind: string;
   osmStopArea?: string[];
+  /** `name|operator` pairs, where the name alone identifies several stations. */
+  osmStopAreaOperator?: string[];
   osmOperator?: string[];
   note?: string;
 }
@@ -52,6 +54,20 @@ interface ComplexSpec {
   /** [south, west, north, east]. */
   bbox: [number, number, number, number];
   subAreas: SubAreaSpec[];
+  /**
+   * Stations inside the box that are *not* part of the complex.
+   *
+   * A bounding box around a 2.4 km underground network unavoidably contains
+   * stations that network does not reach. Naming their stop areas here drops
+   * their structure outright, rather than letting it fall into the shared
+   * concourse bucket and be presented as part of the complex.
+   */
+  excluded?: Array<{
+    id: string;
+    reason: string;
+    osmStopArea?: string[];
+    osmStopAreaOperator?: string[];
+  }>;
 }
 
 interface LevelSpec {
@@ -98,6 +114,14 @@ const MAX_LEVEL = 3;
  * long, and tight enough that neighbouring operators' platforms do not swap.
  */
 const PLATFORM_ANCHOR_RADIUS_M = 90;
+
+/**
+ * How far an excluded station's claim on unattributed structure reaches.
+ *
+ * Only applied where the excluded station is also the *nearest* one, so this is
+ * a tie-break rather than a radius of deletion.
+ */
+const EXCLUDED_CLAIM_RADIUS_M = 140;
 
 /** Spacing of the vertical ties that make a wall read as a plane. */
 const WALL_TIE_SPACING_M = 6;
@@ -450,16 +474,28 @@ async function main(): Promise<void> {
     // Operator is matched before name because the bare name "新宿" is shared by
     // JR, Odakyu and Keio — resolving by name alone silently hands every one of
     // them to whichever sub-area was declared last.
+    /**
+     * A stop area is keyed by name, or by `name|operator` where the name alone
+     * is not enough. Tokyo has four stop areas called 東京 — JR East's
+     * conventional lines, JR East's Shinkansen, JR Central's Shinkansen and
+     * Tokyo Metro — and the operator alone is no better, because JR East also
+     * runs 有楽町 and 新橋 inside the same box. Only the pair identifies one.
+     */
     const stopAreaOf = new Map<number, string>();
     /** ENU positions of each sub-area's stop nodes, for the fallback below. */
     const stopAreaAnchors = new Map<string, Array<[number, number]>>();
     const byStopAreaName = new Map<string, string[]>();
     const byOperator = new Map<string, string>();
+    /** Keyed `name|operator`, for names that several stop areas share. */
+    const byStopAreaPair = new Map<string, string>();
     for (const sub of complex.subAreas) {
       for (const name of sub.osmStopArea ?? []) {
         const list = byStopAreaName.get(name);
         if (list) list.push(sub.id);
         else byStopAreaName.set(name, [sub.id]);
+      }
+      for (const pair of sub.osmStopAreaOperator ?? []) {
+        byStopAreaPair.set(pair, sub.id);
       }
       for (const op of sub.osmOperator ?? []) byOperator.set(op, sub.id);
     }
@@ -483,14 +519,56 @@ async function main(): Promise<void> {
       }
     }
 
+    // Ways belonging to a station the curation explicitly excludes.
+    const excludedNames = new Set(
+      (complex.excluded ?? []).flatMap(e => e.osmStopArea ?? []),
+    );
+    const excludedPairs = new Set(
+      (complex.excluded ?? []).flatMap(e => e.osmStopAreaOperator ?? []),
+    );
+    const excludedWays = new Set<number>();
+    /** Stop-node positions of the excluded stations. */
+    const excludedAnchors: Array<[number, number]> = [];
+
     let ambiguousStopAreas = 0;
     let attributedByPosition = 0;
+    let droppedExcluded = 0;
     let inheritedFromRelation = 0;
     for (const rel of relations) {
       const tags = rel.tags ?? {};
       if (tags['public_transport'] !== 'stop_area') continue;
 
-      let subId = byOperator.get(tags['operator'] ?? '');
+      if (
+        excludedNames.has(tags['name'] ?? '') ||
+        excludedPairs.has(`${tags['name'] ?? ''}|${tags['operator'] ?? ''}`)
+      ) {
+        for (const m of rel.members) {
+          if (m.type === 'way') excludedWays.add(m.ref);
+          if (m.type === 'relation') {
+            const inner = relations.find(r => r.id === m.ref);
+            for (const im of inner?.members ?? []) {
+              if (im.type === 'way') excludedWays.add(im.ref);
+            }
+          }
+          // Where the excluded station is, so its surrounding structure can go
+          // with it. Naming its stop area only drops the platforms; the
+          // corridors and rooms around them are claimed by nothing and would
+          // otherwise land in the shared concourse and be presented as part of
+          // the complex.
+          if (m.type === 'node') {
+            const node = nodes.get(m.ref);
+            if (node) {
+              const e = geoToEnu(node.lat, node.lon);
+              excludedAnchors.push([e.x, e.z]);
+            }
+          }
+        }
+        continue;
+      }
+
+      const pairKey = `${tags['name'] ?? ''}|${tags['operator'] ?? ''}`;
+      let subId =
+        byStopAreaPair.get(pairKey) ?? byOperator.get(tags['operator'] ?? '');
       if (!subId) {
         const byName = byStopAreaName.get(tags['name'] ?? '');
         if (byName?.length === 1) {
@@ -538,6 +616,31 @@ async function main(): Promise<void> {
      * evidence: the stop nodes of a station sit on its own platforms. Applied
      * only to platforms, and only when nothing better identified them.
      */
+    /**
+     * Is the closest station to this way an excluded one?
+     *
+     * Compared against the member stop areas rather than judged on distance
+     * alone, so a passage running from a member station towards an excluded
+     * neighbour is kept until it is genuinely nearer the neighbour.
+     */
+    const nearestIsExcluded = (coords: Array<[number, number]>): boolean => {
+      let bestExcluded = Infinity;
+      let bestMember = Infinity;
+      for (const [x, z] of coords) {
+        for (const [ax, az] of excludedAnchors) {
+          bestExcluded = Math.min(bestExcluded, (ax - x) ** 2 + (az - z) ** 2);
+        }
+        for (const anchors of stopAreaAnchors.values()) {
+          for (const [ax, az] of anchors) {
+            bestMember = Math.min(bestMember, (ax - x) ** 2 + (az - z) ** 2);
+          }
+        }
+      }
+      return (
+        bestExcluded < EXCLUDED_CLAIM_RADIUS_M ** 2 && bestExcluded < bestMember
+      );
+    };
+
     const nearestStopArea = (
       coords: Array<[number, number]>,
     ): string | undefined => {
@@ -608,6 +711,10 @@ async function main(): Promise<void> {
       lat >= south && lat <= north && lon >= west && lon <= east;
 
     for (const way of ways.values()) {
+      if (excludedWays.has(way.id)) {
+        droppedExcluded++;
+        continue;
+      }
       // A way with no useful tags of its own may still be the boundary of a
       // multipolygon that has them.
       let tags = way.tags ?? {};
@@ -646,6 +753,21 @@ async function main(): Promise<void> {
       }
 
       let subId = stopAreaOf.get(way.id);
+
+      // Unclaimed structure belongs to whichever station it stands in. If that
+      // is one the curation excludes, it is not ours: Ginza-itchome sits
+      // between Ginza and Higashi-Ginza, so no bounding box can leave it out.
+      if (subId === undefined && excludedAnchors.length > 0) {
+        const here = wayNodes.map(n => {
+          const e = geoToEnu(n.lat, n.lon);
+          return [e.x, e.z] as [number, number];
+        });
+        if (nearestIsExcluded(here)) {
+          droppedExcluded++;
+          continue;
+        }
+      }
+
       if (subId === undefined && category === 'platform') {
         subId = nearestStopArea(
           wayNodes.map(n => {
@@ -863,6 +985,12 @@ async function main(): Promise<void> {
       `  ${ways.size} unique ways in; skipped ${skippedNoLevel} with no level, ` +
         `${skippedOutside} outside the complex`,
     );
+    if (droppedExcluded > 0) {
+      log(
+        `  ${droppedExcluded} ways dropped: they belong to a station the ` +
+          'curation excludes',
+      );
+    }
     if (inheritedFromRelation > 0) {
       log(
         `  ${inheritedFromRelation} ways took their tags from a multipolygon ` +

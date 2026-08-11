@@ -78,6 +78,9 @@ export class GlRenderer implements Renderer {
 
   private xray?: Program;
   private xrayCount = 0;
+  /** Kept so per-part style changes can be pushed back into the instances. */
+  private xrayData?: Float32Array;
+  private xrayPartOfInstance?: Uint32Array;
 
   private stations?: Program;
   private stationCount = 0;
@@ -189,6 +192,7 @@ export class GlRenderer implements Renderer {
     this.xrayCount = geometry.segments.length;
 
     const data = new Float32Array(this.xrayCount * XRAY_STRIDE);
+    this.xrayPartOfInstance = new Uint32Array(geometry.segmentPart);
     for (let i = 0; i < this.xrayCount; i++) {
       const base = geometry.segments[i]!;
       const part = geometry.segmentPart[i]!;
@@ -205,6 +209,29 @@ export class GlRenderer implements Renderer {
       }
     }
 
+    this.xrayData = data;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.xray.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  }
+
+  /**
+   * Rewrite per-part colour and style.
+   *
+   * WebGPU keeps parts in a small storage buffer it can rewrite on its own;
+   * without storage buffers the style lives per instance, so this walks every
+   * segment. It runs only when the set of visible complexes changes.
+   */
+  updateComplexStyles(colors: F32, params: F32): void {
+    const data = this.xrayData;
+    const partOf = this.xrayPartOfInstance;
+    if (!data || !partOf || !this.xray) return;
+    for (let i = 0; i < this.xrayCount; i++) {
+      const part = partOf[i]!;
+      const at = i * XRAY_STRIDE;
+      for (let k = 0; k < 4; k++) data[at + 6 + k] = colors[part * 4 + k]!;
+      for (let k = 0; k < 3; k++) data[at + 10 + k] = params[part * 4 + k]!;
+    }
+    const {gl} = this;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.xray.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
   }

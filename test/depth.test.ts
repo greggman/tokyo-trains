@@ -189,13 +189,41 @@ describe(
       );
       assert.ok(below > 10, `only ${below} stops got a depth at all`);
 
-      // Every line that went below ground must be one OSM actually mapped.
-      for (const label of linesWithDepth) {
+      // Every line that went below ground must actually run through a complex
+      // we have modelled. Checked against the assets rather than a list of line
+      // names: the names change every time a complex is added, the invariant
+      // does not, and "depth only where there is evidence" is the invariant.
+      const boxes: Array<[number, number, number, number]> = [];
+      for (const name of ['shinjuku', 'shibuya', 'tokyo']) {
+        const path = join(ROOT, 'assets', `complex-${name}.stn`);
+        if (!existsSync(path)) continue;
+        const complex = parseStn<{
+          bounds: [number, number, number, number, number, number];
+        }>(await load(path));
+        const [minX, , minZ, maxX, , maxZ] = complex.manifest.bounds;
+        boxes.push([minX, minZ, maxX, maxZ]);
+      }
+      assert.ok(boxes.length > 0, 'no complexes to justify any depth');
+
+      // Generous, because depth ramps back to the surface over ~900 m of arc
+      // either side of the mapped section.
+      const REACH_M = 1500;
+      for (const [i, railway] of network.manifest.railways.entries()) {
+        if (!linesWithDepth.has(railway.label)) continue;
+        let touches = false;
+        for (const stop of railway.stations) {
+          network.sampleAt(i, stop.arc, out);
+          for (const [minX, minZ, maxX, maxZ] of boxes) {
+            const dx = Math.max(minX - out.x, 0, out.x - maxX);
+            const dz = Math.max(minZ - out.z, 0, out.z - maxZ);
+            if (Math.hypot(dx, dz) < REACH_M) touches = true;
+          }
+          if (touches) break;
+        }
         assert.ok(
-          /大江戸|丸ノ内|新宿線|京王|副都心|小田原|半蔵門|銀座|東横|田園都市/.test(
-            label,
-          ),
-          `${label} got a depth with no mapped complex to justify it`,
+          touches,
+          `${railway.label} got a depth without passing through a modelled ` +
+            'complex — something is inventing depth',
         );
       }
 

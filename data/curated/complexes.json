@@ -321,6 +321,289 @@
           "reason": "Ginza, Hanzomon and Chiyoda 表参道. A well-known interchange with Shibuya by train, but a 1 km walk on the street between them."
         }
       ]
+    },
+    {
+      "id": "tokyo",
+      "title": {
+        "ja": "東京駅",
+        "en": "Tokyo Station"
+      },
+      "center": [
+        35.6812,
+        139.7671
+      ],
+      "bbox": [
+        35.6685,
+        139.7575,
+        35.6905,
+        139.772
+      ],
+      "$comment": [
+        "The largest of the three, and the least like a station. One continuous",
+        "underground walk runs Otemachi - Tokyo - Nijubashimae - Hibiya -",
+        "Yurakucho - Ginza - Higashi-Ginza: about 2.4 km end to end, six named",
+        "stations, fifteen platforms and two Shinkansen operators.",
+        "",
+        "Calling that one complex is the same judgement as calling Shinjuku one:",
+        "it is a single walkable volume, and where you can walk is the thing that",
+        "makes it one structure rather than several adjacent ones. It is also the",
+        "case most likely to be wrong at the edges, so the exclusions below are",
+        "listed with reasons rather than left implicit.",
+        "",
+        "Four stop areas here are called 東京 - JR East conventional, JR East",
+        "Shinkansen, JR Central Shinkansen and Tokyo Metro - and the operator alone",
+        "does not separate them either, because JR East also runs Yurakucho and",
+        "Shimbashi inside the same box. They are keyed on name and operator together."
+      ],
+      "subAreas": [
+        {
+          "id": "jr-east",
+          "operator": "JR East",
+          "kind": "station",
+          "osmStopAreaOperator": [
+            "東京|東日本旅客鉄道"
+          ],
+          "note": "Conventional lines and the Tohoku/Joetsu/Hokuriku Shinkansen. OSM has two stop areas under this name and operator and nothing separates them, so both land here"
+        },
+        {
+          "id": "jr-central",
+          "operator": "JR Central",
+          "kind": "station",
+          "osmStopAreaOperator": [
+            "東京|東海旅客鉄道"
+          ],
+          "note": "Tokaido Shinkansen, platforms 14-19 on the Yaesu side"
+        },
+        {
+          "id": "metro-marunouchi",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopAreaOperator": [
+            "東京|東京地下鉄"
+          ],
+          "note": "M-17, under the Marunouchi forecourt"
+        },
+        {
+          "id": "otemachi-marunouchi",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "大手町 (東京メトロ丸ノ内線)"
+          ],
+          "note": "M-18"
+        },
+        {
+          "id": "otemachi-tozai",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "大手町 (東京メトロ東西線)"
+          ],
+          "note": "T-09"
+        },
+        {
+          "id": "otemachi-chiyoda",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "大手町 (東京メトロ千代田線)"
+          ],
+          "note": "C-11"
+        },
+        {
+          "id": "otemachi-hanzomon",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "大手町 (東京メトロ半蔵門線)"
+          ],
+          "note": "Z-08"
+        },
+        {
+          "id": "otemachi-mita",
+          "operator": "Toei",
+          "kind": "station",
+          "osmStopArea": [
+            "大手町 (都営地下鉄三田線)"
+          ],
+          "note": "I-09"
+        },
+        {
+          "id": "nijubashimae",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "二重橋前〈丸の内〉"
+          ],
+          "note": "C-10. The link in the chain between Tokyo and Hibiya"
+        },
+        {
+          "id": "hibiya-chiyoda",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "日比谷 (東京メトロ千代田線)"
+          ],
+          "note": "C-09"
+        },
+        {
+          "id": "hibiya-hibiya",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "日比谷 (東京メトロ日比谷線)"
+          ],
+          "note": "H-07"
+        },
+        {
+          "id": "hibiya-mita",
+          "operator": "Toei",
+          "kind": "station",
+          "osmStopArea": [
+            "日比谷 (都営地下鉄三田線)"
+          ],
+          "note": "I-08"
+        },
+        {
+          "id": "yurakucho-jr",
+          "operator": "JR East",
+          "kind": "station",
+          "osmStopAreaOperator": [
+            "有楽町|東日本旅客鉄道"
+          ],
+          "note": "Yamanote and Keihin-Tohoku, connected to Hibiya underground"
+        },
+        {
+          "id": "yurakucho-metro",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "有楽町 (東京メトロ有楽町線)"
+          ],
+          "note": "Y-18"
+        },
+        {
+          "id": "ginza-marunouchi",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "銀座 (東京メトロ丸ノ内線)"
+          ],
+          "note": "M-16"
+        },
+        {
+          "id": "ginza-hibiya",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "銀座 (東京メトロ日比谷線)"
+          ],
+          "note": "H-08"
+        },
+        {
+          "id": "ginza-ginza",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "銀座 (東京メトロ銀座線)"
+          ],
+          "note": "G-09"
+        },
+        {
+          "id": "higashi-ginza-hibiya",
+          "operator": "Tokyo Metro",
+          "kind": "station",
+          "osmStopArea": [
+            "東銀座 (東京メトロ日比谷線)"
+          ],
+          "note": "H-09, the south end of the chain"
+        },
+        {
+          "id": "higashi-ginza-asakusa",
+          "operator": "Toei",
+          "kind": "station",
+          "osmStopArea": [
+            "東銀座 (都営地下鉄浅草線)"
+          ],
+          "note": "A-11"
+        },
+        {
+          "id": "bus",
+          "operator": "several",
+          "kind": "terminal",
+          "osmStopArea": [
+            "バスターミナル東京八重洲",
+            "東京駅八重洲口",
+            "東京駅丸の内北口 (都営バス)",
+            "東京駅南口"
+          ],
+          "note": "The Yaesu bus terminal and the street-level stands, all reached without leaving the station"
+        },
+        {
+          "id": "concourse",
+          "operator": "shared",
+          "kind": "passage",
+          "note": "Everything else: the Yaesu and Marunouchi underground malls, the Marunouchi passage, and the passages joining six stations into one walk"
+        }
+      ],
+      "excluded": [
+        {
+          "id": "shimbashi",
+          "reason": "One stop south of Yurakucho. Not walkable underground from Higashi-Ginza or Yurakucho.",
+          "osmStopAreaOperator": [
+            "新橋|東日本旅客鉄道"
+          ]
+        },
+        {
+          "id": "nihombashi",
+          "reason": "Tozai and Ginza 日本橋. Close to Yaesu but the underground network does not join it.",
+          "osmStopArea": [
+            "日本橋 (東京メトロ東西線)"
+          ]
+        },
+        {
+          "id": "mitsukoshimae",
+          "reason": "Hanzomon 三越前. Adjacent to Otemachi on the line, not on foot.",
+          "osmStopArea": [
+            "三越前 (東京メトロ半蔵門線)"
+          ]
+        },
+        {
+          "id": "kyobashi",
+          "reason": "Ginza 京橋. The Yaesu mall stops short of it.",
+          "osmStopArea": [
+            "京橋"
+          ]
+        },
+        {
+          "id": "takaracho",
+          "reason": "Asakusa 宝町. One stop from Higashi-Ginza, not connected on foot.",
+          "osmStopArea": [
+            "宝町"
+          ]
+        },
+        {
+          "id": "takebashi",
+          "reason": "Tozai 竹橋. One stop west of Otemachi, across the palace moat.",
+          "osmStopArea": [
+            "竹橋"
+          ]
+        },
+        {
+          "id": "ginza-itchome",
+          "reason": "Yurakucho 銀座一丁目. Adjacent to Ginza and Higashi-Ginza but not joined to either underground. Worth re-checking.",
+          "osmStopArea": [
+            "銀座一丁目"
+          ]
+        },
+        {
+          "id": "chuo-ward-office",
+          "reason": "A bus stop, not a station.",
+          "osmStopArea": [
+            "中央区役所"
+          ]
+        }
+      ]
     }
   ]
 }

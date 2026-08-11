@@ -70,6 +70,18 @@
         "the elevated end of the stack ever looks wrong."
       ],
       "subAreas": {}
+    },
+    "tokyo": {
+      "$comment": [
+        "No overrides. The defaults land the anchors within a couple of metres:",
+        "  level -1 -> -5.5 m  : Marunouchi 東京 (M-17), published approx -6 m",
+        "  level -3 -> -16.5 m : Chiyoda 二重橋前 (C-10), published approx -17 m",
+        "  level -4 -> -22.0 m : Hanzomon 大手町 (Z-08), published approx -22 m",
+        "  level -5 -> -27.5 m : Mita 大手町 (I-09), published approx -26 m",
+        "The JR Sobu/Yokosuka platforms under Tokyo are the deepest thing here at",
+        "roughly -30 m; OSM puts them at level -5, which is close enough."
+      ],
+      "subAreas": {}
     }
   }
 }

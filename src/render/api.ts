@@ -64,6 +64,12 @@ export interface Renderer {
 
   setLines(geometry: LineGeometry): void;
   setComplex(geometry: ComplexGeometry): void;
+  /**
+   * Rewrite per-part colour and style without touching the geometry.
+   *
+   * Used to hide a complex the camera is nowhere near, by zeroing its alpha.
+   */
+  updateComplexStyles(colors: F32, params: F32): void;
   /** Per area: x, z, line count, unused. */
   setStationAreas(data: F32): void;
   /** Style indices to pulse, from a legend hover. */
