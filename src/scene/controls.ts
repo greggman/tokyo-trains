@@ -201,7 +201,7 @@ export class Controls {
       this.lastAngle = angle;
     } else if (this.gesture === 'drag') {
       // Shift, or a right/middle button, switches the drag to orbiting.
-      const wantsOrbit = e.shiftKey || (e.buttons & 6) !== 0;
+      const wantsOrbit = e.shiftKey || e.ctrlKey || e.metaKey || (e.buttons & 6) !== 0;
       if (wantsOrbit) {
         this.orbit(dx, dy);
         // Orbiting swung the camera; re-grab so a later pan does not snap.
