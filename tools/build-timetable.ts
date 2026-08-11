@@ -456,6 +456,75 @@ async function main(): Promise<void> {
     };
   };
 
+  // --- Borrowed geometry -----------------------------------------------------
+  //
+  // N02 records infrastructure, and JR's legal line designations do not match
+  // the services that run on them. The Yamanote Line legally ends at Tabata and
+  // Shinagawa; the rest of the circle its trains run is the Tohoku and Tokaido
+  // main lines, so selecting 山手線 drew half a loop. See
+  // data/curated/line-extensions.json.
+  interface Extension {
+    alsoUses: string[];
+    /** [south, west, north, east] — bounds the borrowing. */
+    within: [number, number, number, number];
+    stations: string[];
+  }
+  const extensions = (
+    JSON.parse(
+      await readFile(join(CURATED, 'line-extensions.json'), 'utf8'),
+    ) as {lines: Record<string, Extension>}
+  ).lines;
+
+  for (const [key, ext] of Object.entries(extensions)) {
+    const [south, west, north, east] = ext.within;
+    const min = geoToEnu(south, west);
+    const max = geoToEnu(north, east);
+    const inside = (x: number, z: number) =>
+      x >= Math.min(min.x, max.x) &&
+      x <= Math.max(min.x, max.x) &&
+      z >= Math.min(min.z, max.z) &&
+      z <= Math.max(min.z, max.z);
+
+    const wanted = new Set(ext.stations);
+    const segments = segmentsByKey.get(key) ?? [];
+    const stations = stationsByKey.get(key) ?? [];
+    const haveStation = new Set(stations.map(st => st.name));
+    let borrowedRuns = 0;
+    let borrowedStations = 0;
+
+    for (const source of ext.alsoUses) {
+      for (const run of segmentsByKey.get(source) ?? []) {
+        // Whole runs, kept only where every point is inside: a run that leaves
+        // the loop would drag the route out along the main line.
+        let allInside = true;
+        for (let i = 0; i < run.length; i += 2) {
+          if (!inside(run[i]!, run[i + 1]!)) {
+            allInside = false;
+            break;
+          }
+        }
+        if (!allInside) continue;
+        segments.push(run);
+        borrowedRuns++;
+      }
+      for (const station of stationsByKey.get(source) ?? []) {
+        if (!wanted.has(station.name) || haveStation.has(station.name))
+          continue;
+        if (!inside(station.x, station.z)) continue;
+        stations.push(station);
+        haveStation.add(station.name);
+        borrowedStations++;
+      }
+    }
+
+    segmentsByKey.set(key, segments);
+    stationsByKey.set(key, stations);
+    log(
+      `  ${key} borrows ${borrowedRuns} track runs and ` +
+        `${borrowedStations} stations from ${ext.alsoUses.length} other lines`,
+    );
+  }
+
   // --- Track heights ---------------------------------------------------------
   const levels = JSON.parse(
     await readFile(join(CURATED, 'levels.json'), 'utf8'),
@@ -584,6 +653,23 @@ async function main(): Promise<void> {
           (st): st is {id: string; x: number; z: number; name: string} =>
             st !== null,
         );
+    } else if (extensions[key]) {
+      // A curated order, because a curated one is the only order that works
+      // here. The borrowed corridor carries four or five railways on parallel
+      // tracks, so ordering the stations from the track graph zigzags between
+      // them: the Yamanote came out 241 km long, seven times its real length,
+      // visiting Meguro, Gotanda, Ebisu, Osaki, Shibuya, Shinagawa in that
+      // sequence. If we are authoring which track a service uses, we may as
+      // well author the order it uses it in.
+      const order = extensions[key]!.stations;
+      const byName = new Map(n02Stations.map(st => [st.name, st]));
+      stationInputs = order
+        .map(name => byName.get(name))
+        .filter((st): st is (typeof n02Stations)[number] => st !== undefined);
+      const missing = n02Stations.length - stationInputs.length;
+      if (missing > 0) {
+        log(`    ${key}: ${missing} stations are not in the curated order`);
+      }
     } else {
       stationInputs = orderStationsAlongLine(segments, n02Stations);
     }

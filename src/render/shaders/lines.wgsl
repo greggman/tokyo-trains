@@ -103,8 +103,16 @@ fn vs(
   // A filtered-out line collapses to a degenerate quad rather than being culled
   // on the CPU: the segment buffer is static and shared, and rebuilding it on
   // every checkbox would cost far more than the vertices skipped here.
+  //
+  // Unless it is being hovered in the legend. Flashing a line you have filtered
+  // *out* is the whole point of hovering it — it shows what the checkbox will
+  // turn back on, which you cannot otherwise find out without ticking it.
+  // Tested against the highlight flag, not `pulse`: the pulse is a sine and
+  // passes through zero twice a cycle, so a hidden line keyed off it would
+  // flicker in and out rather than throb.
   let shown = styleFlags[styleIndex * 2u + 1u];
-  if (shown < 0.5) {
+  let highlighted = styleFlags[styleIndex * 2u];
+  if (shown < 0.5 && highlighted < 0.5) {
     out.position = vec4<f32>(0.0, 0.0, 0.0, 0.0);
     out.color = vec4<f32>(0.0);
     return out;

@@ -64,7 +64,13 @@ void main() {
   // A filtered-out line collapses to a degenerate quad rather than being culled
   // on the CPU: rebuilding the instance buffer on every checkbox would cost far
   // more than the vertices skipped here.
-  if (aStyle.z < 0.5) {
+  //
+  // Unless it is being hovered in the legend — flashing a line you have
+  // filtered out shows what the checkbox will turn back on.
+  // Tested against the highlight flag, not `pulse`: the pulse is a sine and
+  // passes through zero twice a cycle, so a hidden line keyed off it would
+  // flicker rather than throb.
+  if (aStyle.z < 0.5 && aStyle.y < 0.5) {
     gl_Position = vec4(0.0);
     vColor = vec4(0.0);
     return;

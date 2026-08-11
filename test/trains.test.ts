@@ -489,6 +489,71 @@ describe(
       }
     });
 
+    test('the Yamanote is a whole loop, not half of one', async () => {
+      const n = await load();
+      const index = n.manifest.railways.findIndex(r => r.label === '山手線');
+      assert.ok(index >= 0, '山手線 is missing');
+      const yamanote = n.manifest.railways[index]!;
+
+      // N02 records infrastructure, not services, and JR's legal designations
+      // do not match what runs. As a *line* the Yamanote is only Shinagawa to
+      // Tabata, 20.6 km and 17 stations; the rest of the circle its trains run
+      // is legally the Tohoku and Tokaido main lines. Selecting it drew half a
+      // loop until the geometry was borrowed back.
+      assert.ok(
+        yamanote.stations.length >= 30,
+        `only ${yamanote.stations.length} stops on the Yamanote`,
+      );
+      assert.ok(
+        yamanote.lengthM > 30_000 && yamanote.lengthM < 45_000,
+        `${(yamanote.lengthM / 1000).toFixed(1)} km is not a 34.5 km loop`,
+      );
+
+      // Both halves, and the order matters: ordering these from the track graph
+      // zigzags between the four railways sharing that corridor and produced a
+      // 241 km route visiting Meguro, Gotanda, Ebisu, Osaki, Shibuya, Shinagawa
+      // in that sequence.
+      const names = yamanote.stations.map(s => s.title);
+      for (const stop of [
+        '東京',
+        '上野',
+        '田端',
+        '池袋',
+        '新宿',
+        '渋谷',
+        '品川',
+      ]) {
+        assert.ok(names.includes(stop), `${stop} is not on the Yamanote`);
+      }
+      const order = [
+        '東京',
+        '上野',
+        '田端',
+        '池袋',
+        '新宿',
+        '渋谷',
+        '品川',
+      ].map(stop => names.indexOf(stop));
+      for (let i = 1; i < order.length; i++) {
+        assert.ok(
+          order[i]! > order[i - 1]!,
+          `the Yamanote visits its stations out of order around ${names[order[i]!]}`,
+        );
+      }
+
+      // And it closes: the last stop is the first one again, and the drawn
+      // route returns to where it started.
+      assert.equal(names[names.length - 1], names[0]);
+      const start = {x: 0, y: 0, z: 0};
+      const end = {x: 0, y: 0, z: 0};
+      n.sampleAt(index, 0, start);
+      n.sampleAt(index, yamanote.lengthM, end);
+      assert.ok(
+        Math.hypot(start.x - end.x, start.z - end.z) < 50,
+        'the Yamanote does not close',
+      );
+    });
+
     test('synthetic lines store generators, not invented trains', async () => {
       const n = await load();
       for (const r of n.manifest.railways) {

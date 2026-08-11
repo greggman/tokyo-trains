@@ -1,0 +1,69 @@
+{
+  "note": [
+    "Lines whose trains run further than the line legally goes.",
+    "",
+    "N02 records railway *infrastructure*, and JR's legal line designations do",
+    "not match the services that run on them. The Yamanote Line is the clearest",
+    "case: as a line it is only Shinagawa - Shibuya - Shinjuku - Ikebukuro -",
+    "Tabata, 20.6 km, which is why selecting it drew half a loop. The rest of",
+    "the circle that Yamanote trains actually run is legally the Tohoku Main",
+    "Line (Tabata - Tokyo) and the Tokaido Main Line (Tokyo - Shinagawa).",
+    "",
+    "So the geometry is borrowed rather than invented: the segments already",
+    "exist, under another line's name, and are clipped to the loop before being",
+    "added. The lines they are borrowed from keep them too - the tracks are",
+    "shared in life, and both lines are drawn along them.",
+    "",
+    "`within` is [south, west, north, east] and bounds the borrowing, or the",
+    "Tohoku Line would carry the route to Aomori.",
+    "",
+    "東京 appears twice, first and last: that is what closes the ring, the same way 都庁前 closes the Oedo Line."
+  ],
+  "lines": {
+    "東日本旅客鉄道 山手線": {
+      "alsoUses": [
+        "東日本旅客鉄道 東北線",
+        "東日本旅客鉄道 東海道線"
+      ],
+      "within": [
+        35.62,
+        139.69,
+        35.745,
+        139.785
+      ],
+      "stations": [
+        "東京",
+        "神田",
+        "秋葉原",
+        "御徒町",
+        "上野",
+        "鶯谷",
+        "日暮里",
+        "西日暮里",
+        "田端",
+        "駒込",
+        "巣鴨",
+        "大塚",
+        "池袋",
+        "目白",
+        "高田馬場",
+        "新大久保",
+        "新宿",
+        "代々木",
+        "原宿",
+        "渋谷",
+        "恵比寿",
+        "目黒",
+        "五反田",
+        "大崎",
+        "品川",
+        "高輪ゲートウェイ",
+        "田町",
+        "浜松町",
+        "新橋",
+        "有楽町",
+        "東京"
+      ]
+    }
+  }
+}
