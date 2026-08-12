@@ -468,14 +468,8 @@ async function main(): Promise<void> {
     /** [south, west, north, east] — bounds the borrowing. */
     within: [number, number, number, number];
     stations: string[];
-    /**
-     * Lines whose track this one should keep off where it can.
-     *
-     * Two services down one corridor otherwise snap to the same alignment and
-     * draw stacked on top of each other. Named lines are built first so their
-     * track is already claimed. See RouteOptions.avoid.
-     */
-    avoids?: string[];
+    /** Draw this line shifted sideways; see RouteOptions.offsetM. */
+    offsetM?: number;
     /** For a service N02 has no record of at all, its colour and English name. */
     color?: string;
     labelEn?: string;
@@ -624,29 +618,7 @@ async function main(): Promise<void> {
   const depthApplied: string[] = [];
   const lineNameOf = (key: string) => key.split(' ').slice(1).join(' ') || key;
 
-  // Track each line ends up occupying, so a service sharing a corridor can be
-  // routed onto the alignment beside it rather than on top of it.
-  const claimedTrack = new Map<string, Set<string>>();
-
-  // A line that avoids another has to be built after it. Rank by how deep its
-  // chain of avoidances goes; ties keep the old alphabetical order.
-  const avoidDepth = new Map<string, number>();
-  const depthOf = (key: string, seen: Set<string> = new Set()): number => {
-    const cached = avoidDepth.get(key);
-    if (cached !== undefined) return cached;
-    if (seen.has(key)) return 0;
-    seen.add(key);
-    const deps = extensions[key]?.avoids ?? [];
-    const d = deps.reduce((m, dep) => Math.max(m, depthOf(dep, seen) + 1), 0);
-    avoidDepth.set(key, d);
-    return d;
-  };
-
-  const buildOrder = [...segmentsByKey].sort(
-    (a, b) => depthOf(a[0]) - depthOf(b[0]) || (a[0] < b[0] ? -1 : 1),
-  );
-
-  for (const [key, segments] of buildOrder) {
+  for (const [key, segments] of [...segmentsByKey].sort()) {
     const n02Stations = stationsByKey.get(key) ?? [];
     if (segments.length === 0 || n02Stations.length < 3) {
       skippedTooFewStations++;
@@ -712,12 +684,12 @@ async function main(): Promise<void> {
       continue;
     }
 
-    const avoid = new Set<string>();
-    for (const other of extensions[key]?.avoids ?? []) {
-      for (const k of claimedTrack.get(other) ?? []) avoid.add(k);
-    }
-    const route = buildRoute(segments, stationInputs, {avoid});
-    claimedTrack.set(key, route.usedKeys);
+    const offsetM = extensions[key]?.offsetM;
+    const route = buildRoute(
+      segments,
+      stationInputs,
+      offsetM === undefined ? {} : {offsetM},
+    );
     if (route.gaps.length > 0) {
       // A gap is a leg with no path through the track graph, drawn as a straight
       // line between the two stations. buildRoute has always recorded these and

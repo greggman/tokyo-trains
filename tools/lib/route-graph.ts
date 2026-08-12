@@ -26,24 +26,24 @@ export interface Route {
   lengthM: number;
   /** Station pairs no path could be found for; the route jumps straight across. */
   gaps: Array<[string, string]>;
-  /**
-   * Track this route occupies, as `nodeKey`s.
-   *
-   * Fed to a later route's `avoid` so that two services sharing a corridor are
-   * drawn on the two alignments they really use, rather than stacked on one.
-   */
-  usedKeys: Set<string>;
 }
 
 export interface RouteOptions {
   /**
-   * Track another service has already claimed, as `nodeKey`s.
+   * Shift the finished route sideways by this many metres.
    *
-   * Discouraged, not forbidden: the Keihin-Tohoku and the Yamanote run beside
-   * each other for 20 km but still share stretches, and where a corridor narrows
-   * to one recorded alignment there is nothing else to use.
+   * For a service sharing a corridor with another. N02 does record the parallel
+   * tracks, but files them all under one line name with nothing saying which
+   * service uses which, and they are not continuous — so routing the second
+   * service onto "the other alignment" makes it hop on and off, drawing a line
+   * that lies on top of the first for a while, bulges away, and crosses back.
+   * Riders expect two lines running side by side, the way the platforms are.
+   *
+   * Real track centres in these corridors are 10-20 m apart, so a small offset
+   * from the shared centreline is both what that looks like and closer to the
+   * truth than either stacking them or weaving them.
    */
-  avoid?: Set<string>;
+  offsetM?: number;
 }
 
 /** Quantisation for merging coincident fragment endpoints, in metres. */
@@ -57,21 +57,6 @@ const WELD = 1.0;
  */
 export const nodeKey = (x: number, z: number) =>
   `${Math.round(x / WELD)},${Math.round(z / WELD)}`;
-
-/**
- * How much longer claimed track is made to look while pathfinding.
- *
- * Enough to push a second service onto the alignment beside it, not so much that
- * it refuses to share track where the data records only one.
- */
-const AVOID_FACTOR = 3;
-/**
- * Charged to a station whose candidate node sits on claimed track, in metres.
- *
- * Without it the chain will happily leave a station on the other service's
- * alignment and then weave around it, which lengthens the route.
- */
-const AVOID_SNAP_PENALTY_M = 250;
 
 interface Graph {
   xs: number[];
@@ -212,13 +197,11 @@ function candidateNodes(
 function snapStations(
   g: Graph,
   stations: Array<{x: number; z: number}>,
-  avoided: Uint8Array,
 ): Array<{node: number; dist: number}> {
   const candidates = stations.map(s => candidateNodes(g, s.x, s.z));
   if (candidates.some(c => c.length === 0)) return [];
 
-  const snapCost = (c: {node: number; dist: number}) =>
-    SNAP_WEIGHT * c.dist + (avoided[c.node] ? AVOID_SNAP_PENALTY_M : 0);
+  const snapCost = (c: {node: number; dist: number}) => SNAP_WEIGHT * c.dist;
 
   // cost[j] is the cheapest chain ending at candidate j of the current station.
   let cost = candidates[0]!.map(snapCost);
@@ -228,9 +211,7 @@ function snapStations(
     const prev = candidates[i - 1]!;
     const cur = candidates[i]!;
     const targets = cur.map(c => c.node);
-    const legs = prev.map(
-      c => dijkstra(g, c.node, targets, undefined, avoided).dist,
-    );
+    const legs = prev.map(c => dijkstra(g, c.node, targets).dist);
 
     const next = new Float64Array(cur.length).fill(Infinity);
     const from = new Int32Array(cur.length).fill(-1);
@@ -273,7 +254,6 @@ function dijkstra(
   from: number,
   targets?: number[],
   blocked?: Set<string>,
-  avoided?: Uint8Array,
 ): {dist: Float64Array; prev: Int32Array} {
   const n = g.xs.length;
   const dist = new Float64Array(n).fill(Infinity);
@@ -327,10 +307,7 @@ function dijkstra(
     if (wanted?.has(u) && --remaining === 0) break;
     for (const {to: v, w} of g.adjacency.get(u) ?? []) {
       if (blocked?.has(edgeKey(u, v))) continue;
-      // Claimed track is made to look longer, not removed. These distances only
-      // ever *choose* a path; the arc lengths the route reports are measured
-      // from the coordinates it ends up with.
-      const nd = d + (avoided?.[v] ? w * AVOID_FACTOR : w);
+      const nd = d + w;
       if (nd < dist[v]!) {
         dist[v] = nd;
         prev[v] = u;
@@ -347,9 +324,8 @@ function shortestPath(
   from: number,
   to: number,
   blocked?: Set<string>,
-  avoided?: Uint8Array,
 ): number[] | null {
-  const {dist, prev} = dijkstra(g, from, [to], blocked, avoided);
+  const {dist, prev} = dijkstra(g, from, [to], blocked);
   if (dist[to] === Infinity) return null;
   const path: number[] = [];
   for (let at = to; at !== -1; at = prev[at]!) path.push(at);
@@ -519,6 +495,164 @@ function distancesFrom(g: Graph, from: number): Float64Array {
  * actual question being asked — is there a cycle? — and needs no thresholds.
  */
 
+/**
+ * A corner sharper than this is not track, it is a kink in the data.
+ *
+ * Real curves are drawn as many vertices each turning a few degrees; nothing on
+ * a running line turns 60 degrees between two consecutive points.
+ */
+const KINK_ANGLE_DEG = 60;
+/**
+ * ...but only if dropping the vertex barely moves the line.
+ *
+ * This is what separates a wobble from a feature. N02's Asakusa Line polyline
+ * puts a vertex 12 m off the line between its neighbours just north of
+ * Shimbashi, and because the segment after it is only 12 m long that 12 m
+ * wobble arrives as an 84 degree corner — the line visibly turns a right angle
+ * under Ginza. A genuine reversal, like the Tsurumi Line running out to a branch
+ * terminus and back, displaces hundreds of metres and is left alone.
+ */
+const KINK_DEVIATION_M = 30;
+
+/**
+ * Drop vertices that turn a sharp corner without going anywhere, in place.
+ *
+ * Stations are never dropped: a station's arc is an index into this polyline,
+ * and it should stay on the point it was snapped to.
+ */
+function smoothKinks(
+  px: number[],
+  pz: number[],
+  arcs: number[],
+  stations: RouteStation[],
+  stationAt: number[],
+): void {
+  const isStation = new Uint8Array(px.length);
+  for (const i of stationAt) isStation[i] = 1;
+
+  const drop = new Uint8Array(px.length);
+  let dropped = 0;
+  // Removing one vertex can leave its neighbour the sharp one, so keep going
+  // until a pass finds nothing.
+  for (;;) {
+    let found = 0;
+    let prev = -1;
+    for (let i = 0; i < px.length; i++) {
+      if (drop[i]) continue;
+      if (prev < 0) {
+        prev = i;
+        continue;
+      }
+      let next = -1;
+      for (let j = i + 1; j < px.length; j++) {
+        if (!drop[j]) {
+          next = j;
+          break;
+        }
+      }
+      if (next < 0) break;
+      if (!isStation[i] && isKink(px, pz, prev, i, next)) {
+        drop[i] = 1;
+        found++;
+        dropped++;
+        // `prev` stays put: the next vertex is now measured against it.
+      } else {
+        prev = i;
+      }
+    }
+    if (found === 0) break;
+  }
+  if (dropped === 0) return;
+
+  const shift = new Int32Array(px.length);
+  let w = 0;
+  for (let i = 0; i < px.length; i++) {
+    shift[i] = w;
+    if (!drop[i]) {
+      px[w] = px[i]!;
+      pz[w] = pz[i]!;
+      w++;
+    }
+  }
+  px.length = w;
+  pz.length = w;
+
+  arcs.length = w;
+  let total = 0;
+  for (let i = 0; i < w; i++) {
+    if (i > 0) total += Math.hypot(px[i]! - px[i - 1]!, pz[i]! - pz[i - 1]!);
+    arcs[i] = total;
+  }
+  for (let s = 0; s < stations.length; s++) {
+    stationAt[s] = shift[stationAt[s]!]!;
+    stations[s]!.arc = arcs[stationAt[s]!]!;
+  }
+}
+
+function isKink(
+  px: number[],
+  pz: number[],
+  a: number,
+  b: number,
+  c: number,
+): boolean {
+  const ax = px[b]! - px[a]!;
+  const az = pz[b]! - pz[a]!;
+  const bx = px[c]! - px[b]!;
+  const bz = pz[c]! - pz[b]!;
+  const la = Math.hypot(ax, az);
+  const lb = Math.hypot(bx, bz);
+  if (la < 1e-6 || lb < 1e-6) return false;
+  const cos = (ax * bx + az * bz) / (la * lb);
+  if (cos > Math.cos((KINK_ANGLE_DEG * Math.PI) / 180)) return false;
+
+  // How far the line moves if this vertex goes: b's distance from the chord a-c.
+  const cx = px[c]! - px[a]!;
+  const cz = pz[c]! - pz[a]!;
+  const lc = Math.hypot(cx, cz);
+  const dev = lc > 1e-6 ? Math.abs(cx * az - cz * ax) / lc : la;
+  return dev < KINK_DEVIATION_M;
+}
+
+/** Shift every point perpendicular to the route, and re-measure. */
+function offsetSideways(
+  px: number[],
+  pz: number[],
+  arcs: number[],
+  stations: RouteStation[],
+  stationAt: number[],
+  offsetM: number,
+): void {
+  const ox: number[] = [];
+  const oz: number[] = [];
+  for (let i = 0; i < px.length; i++) {
+    // Central difference, so the offset follows the curve rather than stepping
+    // at every vertex.
+    const a = Math.max(0, i - 1);
+    const b = Math.min(px.length - 1, i + 1);
+    const tx = px[b]! - px[a]!;
+    const tz = pz[b]! - pz[a]!;
+    const l = Math.hypot(tx, tz);
+    if (l < 1e-6) {
+      ox.push(px[i]!);
+      oz.push(pz[i]!);
+      continue;
+    }
+    ox.push(px[i]! + (-tz / l) * offsetM);
+    oz.push(pz[i]! + (tx / l) * offsetM);
+  }
+  let total = 0;
+  for (let i = 0; i < px.length; i++) {
+    px[i] = ox[i]!;
+    pz[i] = oz[i]!;
+    if (i > 0) total += Math.hypot(px[i]! - px[i - 1]!, pz[i]! - pz[i - 1]!);
+    arcs[i] = total;
+  }
+  for (let s = 0; s < stations.length; s++) {
+    stations[s]!.arc = arcs[stationAt[s]!]!;
+  }
+}
+
 export function buildRoute(
   segments: Float32Array[],
   stations: Array<{id: string; x: number; z: number}>,
@@ -527,14 +661,7 @@ export function buildRoute(
   const g = buildGraph(segments);
   const gaps: Array<[string, string]> = [];
 
-  const avoided = new Uint8Array(g.xs.length);
-  if (options.avoid?.size) {
-    for (let i = 0; i < g.xs.length; i++) {
-      if (options.avoid.has(nodeKey(g.xs[i]!, g.zs[i]!))) avoided[i] = 1;
-    }
-  }
-
-  const chain = snapStations(g, stations, avoided);
+  const chain = snapStations(g, stations);
   const snapped = stations.map((s, i) => ({
     ...s,
     ...(chain[i] ?? nearestNode(g, s.x, s.z)),
@@ -544,6 +671,8 @@ export function buildRoute(
   const pz: number[] = [];
   const arcs: number[] = [];
   const out: RouteStation[] = [];
+  /** Index into px of each entry in `out`, so smoothKinks can protect them. */
+  const stationAt: number[] = [];
   const usedEdges = new Set<string>();
   let total = 0;
 
@@ -563,13 +692,7 @@ export function buildRoute(
     if (i === 0) {
       pushPoint(g.xs[s.node]!, g.zs[s.node]!);
     } else {
-      const path = shortestPath(
-        g,
-        snapped[i - 1]!.node,
-        s.node,
-        undefined,
-        avoided,
-      );
+      const path = shortestPath(g, snapped[i - 1]!.node, s.node);
       if (path) {
         // Skip the first node: it is the previous station, already emitted.
         for (let k = 1; k < path.length; k++) {
@@ -584,6 +707,7 @@ export function buildRoute(
       }
     }
     out.push({id: s.id, arc: total, snapError: s.dist});
+    stationAt.push(px.length - 1);
   }
 
   // Close the ring if the track really loops. See loopClosureIsPlausible.
@@ -591,7 +715,7 @@ export function buildRoute(
   const first = snapped[0];
   const last = snapped[snapped.length - 1];
   if (first && last && snapped.length >= 3 && first.node !== last.node) {
-    const back = shortestPath(g, last.node, first.node, usedEdges, avoided);
+    const back = shortestPath(g, last.node, first.node, usedEdges);
     if (back && back.length > 1) {
       for (let k = 1; k < back.length; k++) {
         pushPoint(g.xs[back[k]!]!, g.zs[back[k]!]!);
@@ -600,16 +724,19 @@ export function buildRoute(
       // indistinguishable from any other repeated station — exactly the shape the
       // Oedo Line already has, where Tochomae appears twice.
       out.push({id: first.id, arc: total, snapError: first.dist});
+      stationAt.push(px.length - 1);
       isLoop = true;
     }
   }
 
+  smoothKinks(px, pz, arcs, out, stationAt);
+  if (options.offsetM)
+    offsetSideways(px, pz, arcs, out, stationAt, options.offsetM);
+
   const points = new Float32Array(px.length * 2);
-  const usedKeys = new Set<string>();
   for (let i = 0; i < px.length; i++) {
     points[i * 2] = px[i]!;
     points[i * 2 + 1] = pz[i]!;
-    usedKeys.add(nodeKey(px[i]!, pz[i]!));
   }
 
   return {
@@ -617,8 +744,8 @@ export function buildRoute(
     isLoop,
     arcs: Float32Array.from(arcs),
     stations: out,
-    lengthM: total,
+    // Not `total`: smoothKinks re-measures after dropping vertices.
+    lengthM: arcs[arcs.length - 1] ?? 0,
     gaps,
-    usedKeys,
   };
 }

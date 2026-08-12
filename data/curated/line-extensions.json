@@ -67,23 +67,22 @@
     },
     "東日本旅客鉄道 京浜東北線": {
       "note": [
-        "A line N02 has no record of at all: the Keihin-Tohoku is purely a",
-        "service, running on the Tohoku Main Line north of Tokyo and the Tokaido",
-        "Main Line south of it. So it is assembled entirely from borrowed track.",
+        "A line N02 has no record of at all: the Keihin-Tohoku is purely a service,",
+        "running on the Tohoku Main Line north of Tokyo and the Tokaido Main Line",
+        "south of it. So it is assembled entirely from borrowed track.",
         "",
-        "`avoids` is what makes it visible. Both it and the Yamanote would",
-        "otherwise snap to the same alignment and draw stacked on one line, when",
-        "the thing a rider expects to see is the two of them side by side from",
-        "Tabata round to Shinagawa. N02 does record the parallel tracks — it just",
-        "files them all under one name — so the Yamanote is built first and this",
-        "one is pushed off the track it took."
+        "`offsetM` is what makes it visible. Without it this and the Yamanote snap to",
+        "the same alignment and draw as one line. N02 does record the parallel tracks,",
+        "but files them all under one name with nothing saying which service uses",
+        "which, and they are not continuous - routing this one onto \"the other",
+        "alignment\" made it hop on and off, lying on top of the Yamanote for a while,",
+        "bulging away, and crossing back. What a rider expects is the two of them side",
+        "by side from Tabata round to Shinagawa, the way the platforms are, so the",
+        "route is drawn on the shared centreline shifted 14 m across."
       ],
       "alsoUses": [
         "東日本旅客鉄道 東北線",
         "東日本旅客鉄道 東海道線"
-      ],
-      "avoids": [
-        "東日本旅客鉄道 山手線"
       ],
       "color": "#00B2E5",
       "labelEn": "Keihin-Tohoku Line",
@@ -130,7 +129,8 @@
         "新子安",
         "東神奈川",
         "横浜"
-      ]
+      ],
+      "offsetM": 14
     }
   }
 }
