@@ -92,3 +92,7 @@ much better.
 
 <img src="screenshots/progress-008.png">
 
+Checking the WebGPU calls using the [WebGPU-Dev-Extension](https://github.com/greggman/webgpu-dev-extension)
+shows there are only 5 draw calls to draw the entire thing so, arguably it did
+a pretty good job of making an optimized solution.
+
