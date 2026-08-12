@@ -49,10 +49,11 @@ export interface RouteOptions {
    *
    * For where the service does not take the shortest way between two stops. The
    * Yurikamome descends from the Rainbow Bridge on a spiral: N02 records it, as
-   * a closed loop hanging off a junction just south of Shibaura-futo, but both
-   * ends of the loop meet the through track at the same node, so the shortest
-   * path enters and leaves the junction without ever going round. One point on
-   * the far side of the loop forces it.
+   * a closed loop just south of Shibaura-futo, but the loop is an incline: it
+   * climbs to bridge deck height and crosses over the track it left, which a
+   * plan-view dataset cannot say. Flattened, the crossing welds into one node,
+   * and the shortest path reaches it and leaves it without ever going round.
+   * A point on the loop forces it.
    */
   via?: Array<{afterIndex: number; x: number; z: number}>;
 }
@@ -541,11 +542,12 @@ function smoothKinks(
   const keep = new Uint8Array(px.length);
   for (const i of stationAt) keep[i] = 1;
 
-  // A place the route passes through twice is a junction, not a wobble. Where a
-  // loop meets the track it leaves and rejoins at one node, and the route turns
-  // hard there — which looks exactly like a kink and is 20 m from the chord
-  // across it. Smoothing them away detached the Yurikamome's spiral from the
-  // line and hung it off two chords.
+  // A place the route passes through twice is structure, not a wobble. It is
+  // usually track crossing over itself — the Yurikamome's spiral climbs to
+  // bridge height and passes above the line it left, which N02 records flat, so
+  // the crossing welds into a single node. The route turns hard there, and the
+  // chord across the turn is short, so it looks exactly like a kink; smoothing
+  // it away detached the spiral from the line and hung it off two chords.
   const seen = new Map<string, number>();
   for (let i = 0; i < px.length; i++) {
     const k = nodeKey(px[i]!, pz[i]!);
