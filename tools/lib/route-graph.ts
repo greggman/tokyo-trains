@@ -538,8 +538,22 @@ function smoothKinks(
   stations: RouteStation[],
   stationAt: number[],
 ): void {
-  const isStation = new Uint8Array(px.length);
-  for (const i of stationAt) isStation[i] = 1;
+  const keep = new Uint8Array(px.length);
+  for (const i of stationAt) keep[i] = 1;
+
+  // A place the route passes through twice is a junction, not a wobble. Where a
+  // loop meets the track it leaves and rejoins at one node, and the route turns
+  // hard there — which looks exactly like a kink and is 20 m from the chord
+  // across it. Smoothing them away detached the Yurikamome's spiral from the
+  // line and hung it off two chords.
+  const seen = new Map<string, number>();
+  for (let i = 0; i < px.length; i++) {
+    const k = nodeKey(px[i]!, pz[i]!);
+    seen.set(k, (seen.get(k) ?? 0) + 1);
+  }
+  for (let i = 0; i < px.length; i++) {
+    if (seen.get(nodeKey(px[i]!, pz[i]!))! > 1) keep[i] = 1;
+  }
 
   const drop = new Uint8Array(px.length);
   let dropped = 0;
@@ -562,7 +576,7 @@ function smoothKinks(
         }
       }
       if (next < 0) break;
-      if (!isStation[i] && isKink(px, pz, prev, i, next)) {
+      if (!keep[i] && isKink(px, pz, prev, i, next)) {
         drop[i] = 1;
         found++;
         dropped++;
