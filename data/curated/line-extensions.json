@@ -135,26 +135,42 @@
     },
     "東日本旅客鉄道 横須賀線": {
       "note": [
-        "As a line the Yokosuka Line is only Ofuna - Kurihama, 24 km. Its trains run",
-        "from Tokyo, and the whole Tokyo - Ofuna half of that is legally the Tokaido",
-        "Main Line's Hinkaku branch - the tracks through Nishi-Oi, Musashi-Kosugi and",
-        "Shin-Kawasaki. So the line drew as a stub down in Miura and the part anyone",
-        "in Tokyo would recognise was missing.",
+        "The Sobu Rapid and the Yokosuka Line are one operated service, so they are",
+        "one line here. As *lines* neither is what runs: the Yokosuka is legally only",
+        "Ofuna - Kurihama, its Tokyo - Ofuna half is the Tokaido Main Line's Hinkaku",
+        "branch through Musashi-Kosugi, and its Tokyo - Chiba half is the Sobu Main",
+        "Line. All three are filed separately by N02, so both ends are borrowed.",
         "",
-        "No offset here, unlike the Keihin-Tohoku: between Shinagawa and Yokohama the",
-        "Hinkaku line is genuinely somewhere else, several kilometres inland through",
-        "Offset like the others only where it shares the Tokyo - Shinagawa corridor; between Shinagawa and Yokohama the Hinkaku line is genuinely somewhere else, several km inland through Musashi-Kosugi, and N02 records it as its own alignment."
+        "East of Kinshicho this runs beside the Chuo-Sobu local on the rapid pair -",
+        "hence the offset, and why 総武線 keeps the local's stops and this one takes",
+        "Bakurocho, Shin-Nihombashi and Tokyo. Those three are the whole reason the",
+        "Sobu's recovered order used to zigzag; they are on this alignment, not the",
+        "local's.",
+        "",
+        "Between Shinagawa and Yokohama no offset would help: the Hinkaku line is",
+        "genuinely somewhere else, several km inland, and N02 records it as its own",
+        "alignment."
       ],
       "alsoUses": [
-        "東日本旅客鉄道 東海道線"
+        "東日本旅客鉄道 東海道線",
+        "東日本旅客鉄道 総武線"
       ],
       "within": [
-        35.3,
+        35.2,
         139.45,
-        35.7,
-        139.8
+        35.78,
+        140.15
       ],
       "stations": [
+        "千葉",
+        "稲毛",
+        "津田沼",
+        "船橋",
+        "市川",
+        "新小岩",
+        "錦糸町",
+        "馬喰町",
+        "新日本橋",
         "東京",
         "新橋",
         "品川",
