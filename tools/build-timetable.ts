@@ -470,6 +470,8 @@ async function main(): Promise<void> {
     stations: string[];
     /** Draw this line shifted sideways; see RouteOptions.offsetM. */
     offsetM?: number;
+    /** Points the route must run through; see RouteOptions.via. */
+    via?: Array<{after: string; lat: number; lon: number}>;
     /** For a service N02 has no record of at all, its colour and English name. */
     color?: string;
     labelEn?: string;
@@ -685,11 +687,19 @@ async function main(): Promise<void> {
     }
 
     const offsetM = extensions[key]?.offsetM;
-    const route = buildRoute(
-      segments,
-      stationInputs,
-      offsetM === undefined ? {} : {offsetM},
-    );
+    const via = (extensions[key]?.via ?? []).flatMap(v => {
+      const afterIndex = stationInputs.findIndex(st => st.name === v.after);
+      if (afterIndex < 0) {
+        log(`    ${key}: via point after unknown station ${v.after}`);
+        return [];
+      }
+      const e = geoToEnu(v.lat, v.lon);
+      return [{afterIndex, x: e.x, z: e.z}];
+    });
+    const route = buildRoute(segments, stationInputs, {
+      ...(offsetM === undefined ? {} : {offsetM}),
+      ...(via.length > 0 ? {via} : {}),
+    });
     if (route.gaps.length > 0) {
       // A gap is a leg with no path through the track graph, drawn as a straight
       // line between the two stations. buildRoute has always recorded these and

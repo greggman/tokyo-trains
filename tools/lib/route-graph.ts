@@ -44,6 +44,17 @@ export interface RouteOptions {
    * truth than either stacking them or weaving them.
    */
   offsetM?: number;
+  /**
+   * Points the route must pass through, on the leg after station `afterIndex`.
+   *
+   * For where the service does not take the shortest way between two stops. The
+   * Yurikamome descends from the Rainbow Bridge on a spiral: N02 records it, as
+   * a closed loop hanging off a junction just south of Shibaura-futo, but both
+   * ends of the loop meet the through track at the same node, so the shortest
+   * path enters and leaves the junction without ever going round. One point on
+   * the far side of the loop forces it.
+   */
+  via?: Array<{afterIndex: number; x: number; z: number}>;
 }
 
 /** Quantisation for merging coincident fragment endpoints, in metres. */
@@ -692,7 +703,39 @@ export function buildRoute(
     if (i === 0) {
       pushPoint(g.xs[s.node]!, g.zs[s.node]!);
     } else {
-      const path = shortestPath(g, snapped[i - 1]!.node, s.node);
+      // Waypoints first, each an ordinary shortest path from the last one.
+      //
+      // Edges already used on this leg are blocked for the rest of it. Without
+      // that, a via point out on a loop is reached and then left the way it was
+      // reached, retracing instead of coming round — which is the whole thing
+      // the via point was added to avoid. The block is dropped if it makes the
+      // rest of the leg unreachable, since track that is genuinely a there-and
+      // -back spur has no way round.
+      let from = snapped[i - 1]!.node;
+      let stranded = false;
+      const legEdges = new Set<string>();
+      for (const w of options.via ?? []) {
+        if (w.afterIndex !== i - 1) continue;
+        const node = nearestNode(g, w.x, w.z).node;
+        const leg =
+          shortestPath(g, from, node, legEdges) ?? shortestPath(g, from, node);
+        if (!leg) {
+          stranded = true;
+          break;
+        }
+        for (let k = 1; k < leg.length; k++) {
+          usedEdges.add(edgeKey(leg[k - 1]!, leg[k]!));
+          legEdges.add(edgeKey(leg[k - 1]!, leg[k]!));
+          pushPoint(g.xs[leg[k]!]!, g.zs[leg[k]!]!);
+        }
+        from = node;
+      }
+      const path = stranded
+        ? null
+        : legEdges.size > 0
+          ? (shortestPath(g, from, s.node, legEdges) ??
+            shortestPath(g, from, s.node))
+          : shortestPath(g, from, s.node);
       if (path) {
         // Skip the first node: it is the previous station, already emitted.
         for (let k = 1; k < path.length; k++) {

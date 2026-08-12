@@ -162,6 +162,10 @@ describe(
       let below = 0;
       let total = 0;
       let deepest = 0;
+      // Keyed by id, not label: two railways can share a display name. JR East
+      // and JR Central both have a 東海道線, and keying by label credited JR
+      // East's depth under Tokyo to JR Central's line out past Atami, which
+      // then failed the check below for not going near a complex.
       const linesWithDepth = new Set<string>();
 
       for (const [i, railway] of network.manifest.railways.entries()) {
@@ -171,7 +175,7 @@ describe(
           total++;
           if (out.y < -0.5) {
             below++;
-            linesWithDepth.add(railway.label);
+            linesWithDepth.add(railway.id);
           }
           deepest = Math.min(deepest, out.y);
         }
@@ -209,7 +213,7 @@ describe(
       // either side of the mapped section.
       const REACH_M = 1500;
       for (const [i, railway] of network.manifest.railways.entries()) {
-        if (!linesWithDepth.has(railway.label)) continue;
+        if (!linesWithDepth.has(railway.id)) continue;
         let touches = false;
         for (const stop of railway.stations) {
           network.sampleAt(i, stop.arc, out);

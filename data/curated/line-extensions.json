@@ -17,7 +17,8 @@
     "`within` is [south, west, north, east] and bounds the borrowing, or the",
     "Tohoku Line would carry the route to Aomori.",
     "",
-    "東京 appears twice, first and last: that is what closes the ring, the same way 都庁前 closes the Oedo Line."
+    "東京 appears twice, first and last: that is what closes the ring, the same way 都庁前 closes the Oedo Line.",
+    "`offsetM` shifts a service sideways off a shared centreline so parallel services draw side by side: Yamanote 0, Keihin-Tohoku +14, Tokaido -14, Yokosuka -28."
   ],
   "lines": {
     "東日本旅客鉄道 山手線": {
@@ -131,6 +132,139 @@
         "横浜"
       ],
       "offsetM": 14
+    },
+    "東日本旅客鉄道 横須賀線": {
+      "note": [
+        "As a line the Yokosuka Line is only Ofuna - Kurihama, 24 km. Its trains run",
+        "from Tokyo, and the whole Tokyo - Ofuna half of that is legally the Tokaido",
+        "Main Line's Hinkaku branch - the tracks through Nishi-Oi, Musashi-Kosugi and",
+        "Shin-Kawasaki. So the line drew as a stub down in Miura and the part anyone",
+        "in Tokyo would recognise was missing.",
+        "",
+        "No offset here, unlike the Keihin-Tohoku: between Shinagawa and Yokohama the",
+        "Hinkaku line is genuinely somewhere else, several kilometres inland through",
+        "Offset like the others only where it shares the Tokyo - Shinagawa corridor; between Shinagawa and Yokohama the Hinkaku line is genuinely somewhere else, several km inland through Musashi-Kosugi, and N02 records it as its own alignment."
+      ],
+      "alsoUses": [
+        "東日本旅客鉄道 東海道線"
+      ],
+      "within": [
+        35.3,
+        139.45,
+        35.7,
+        139.8
+      ],
+      "stations": [
+        "東京",
+        "新橋",
+        "品川",
+        "西大井",
+        "武蔵小杉",
+        "新川崎",
+        "横浜",
+        "保土ヶ谷",
+        "東戸塚",
+        "戸塚",
+        "大船",
+        "北鎌倉",
+        "鎌倉",
+        "逗子",
+        "東逗子",
+        "田浦",
+        "横須賀",
+        "衣笠",
+        "久里浜"
+      ],
+      "offsetM": -28
+    },
+    "東日本旅客鉄道 東海道線": {
+      "note": [
+        "Ordered by hand because the graph sweep cannot do it: N02 files three",
+        "alignments under this one name, and the recovered order zigzagged between",
+        "them - Kawasaki, Shin-Kawasaki, Kamata, Musashi-Kosugi, Omori, Oimachi,",
+        "Nishi-Oi, Shinagawa, which is one Tokaido stop, one Hinkaku stop, one",
+        "Keihin-Tohoku stop, in turn. That was rejected as untrustworthy and the",
+        "line was drawn as bare track with no trains.",
+        "",
+        "This is the Tokyo - Atami service. The Hinkaku stops belong to the Yokosuka",
+        "Line and the local stops to the Keihin-Tohoku, both of which now have their",
+        "own entries. Hazawa-yokohama-kokudai is left out: it is on the Sotetsu link,",
+        "a third thing again."
+      ],
+      "alsoUses": [],
+      "within": [
+        34.9,
+        138.9,
+        35.7,
+        139.8
+      ],
+      "stations": [
+        "東京",
+        "新橋",
+        "品川",
+        "川崎",
+        "横浜",
+        "戸塚",
+        "大船",
+        "藤沢",
+        "辻堂",
+        "茅ヶ崎",
+        "平塚",
+        "大磯",
+        "二宮",
+        "国府津",
+        "鴨宮",
+        "小田原",
+        "早川",
+        "根府川",
+        "真鶴",
+        "湯河原",
+        "熱海"
+      ],
+      "offsetM": -14
+    },
+    "ゆりかもめ 東京臨海新交通臨海線": {
+      "note": [
+        "Only here for the loop. Coming off the Rainbow Bridge the Yurikamome",
+        "spirals down through 360 degrees to reach Shibaura-futo. N02 has the",
+        "spiral - a closed loop of 50 points - but both its ends meet the through",
+        "track at the same node, so the shortest path from Odaiba-kaihinkoen to",
+        "Shibaura-futo went straight past the junction and cut the corner. The line",
+        "came out 13.9 km against a real 14.7 and turned a hard angle where the loop",
+        "should be. One via point on the far side of it is enough."
+      ],
+      "alsoUses": [],
+      "within": [
+        35.6,
+        139.73,
+        35.68,
+        139.8
+      ],
+      "via": [
+        {
+          "after": "芝浦ふ頭",
+          "lat": 35.63666,
+          "lon": 139.7552
+        }
+      ],
+      "stations": [
+        "新橋",
+        "汐留",
+        "竹芝",
+        "日の出",
+        "芝浦ふ頭",
+        "お台場海浜公園",
+        "台場",
+        "東京国際クルーズターミナル",
+        "テレコムセンター",
+        "青海",
+        "東京ビッグサイト",
+        "有明",
+        "有明テニスの森",
+        "市場前",
+        "新豊洲",
+        "豊洲"
+      ]
     }
   }
 }
