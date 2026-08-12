@@ -504,10 +504,47 @@ describe(
         yamanote.stations.length >= 30,
         `only ${yamanote.stations.length} stops on the Yamanote`,
       );
+      // The real loop is 34.5 km. The upper bound is tight on purpose: the
+      // route used to come out at 36.8 km, and the extra 2.3 km was entirely
+      // detours where consecutive stations had snapped to different tracks of
+      // the JR trunk and the path ran past a station and doubled back to reach
+      // it. See the reversal check below, and snapStations in route-graph.
       assert.ok(
-        yamanote.lengthM > 30_000 && yamanote.lengthM < 45_000,
+        yamanote.lengthM > 30_000 && yamanote.lengthM < 36_000,
         `${(yamanote.lengthM / 1000).toFixed(1)} km is not a 34.5 km loop`,
       );
+
+      // Nowhere does it run backwards over track it has just covered. This is
+      // what the detours looked like on screen: a train reaching Shinagawa,
+      // reversing for 200 m, then carrying on.
+      const step = 25;
+      const here = {x: 0, y: 0, z: 0};
+      let prevX = 0;
+      let prevZ = 0;
+      let lastDx = 0;
+      let lastDz = 0;
+      for (let arc = 0; arc <= yamanote.lengthM; arc += step) {
+        n.sampleAt(index, arc, here);
+        if (arc > 0) {
+          const dx = here.x - prevX;
+          const dz = here.z - prevZ;
+          const len = Math.hypot(dx, dz);
+          const last = Math.hypot(lastDx, lastDz);
+          if (len > 1 && last > 1) {
+            const cos = (dx * lastDx + dz * lastDz) / (len * last);
+            assert.ok(
+              cos > -0.5,
+              `the Yamanote reverses direction at ${(arc / 1000).toFixed(2)} km`,
+            );
+          }
+          if (len > 1) {
+            lastDx = dx;
+            lastDz = dz;
+          }
+        }
+        prevX = here.x;
+        prevZ = here.z;
+      }
 
       // Both halves, and the order matters: ordering these from the track graph
       // zigzags between the four railways sharing that corridor and produced a

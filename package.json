@@ -19,6 +19,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tools/tsconfig.json && tsc -p test/tsconfig.json",
     "test": "node --test test/*.test.ts",
     "build:basemap": "node tools/build-basemap.ts",
+    "build:timetable": "node tools/build-timetable.ts",
     "assets": "npm run build:basemap && npm run build:timetable && npm run build:complex",
     "fetch:osm": "node tools/fetch-osm.ts",
     "fetch:stations": "node tools/fetch-osm-stations.ts",

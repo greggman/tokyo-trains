@@ -90,18 +90,142 @@ function nearestNode(
   return {node: best, dist: Math.sqrt(bestSq)};
 }
 
+/** How far from its published coordinate a station may be re-snapped, metres. */
+const SNAP_RADIUS_M = 300;
+/** Most candidate nodes considered per station. */
+const MAX_CANDIDATES = 10;
+/**
+ * Candidates must be this far apart, metres.
+ *
+ * Without it the ten nearest nodes are ten consecutive nodes of the same
+ * alignment, and the choice below has nothing to choose between. The point is to
+ * offer one candidate per *corridor*, and at a JR trunk station the parallel
+ * corridors are only tens of metres apart.
+ */
+const CANDIDATE_SPACING_M = 20;
+/**
+ * Metres of track a metre of extra snap error has to save to be worth taking.
+ *
+ * Low enough that a station will move 100 m to avoid a 300 m detour, high enough
+ * that it will not wander off a correct alignment for a marginal saving.
+ */
+const SNAP_WEIGHT = 3;
+/**
+ * Charged for a leg with no path at all, so that a chain which stays connected
+ * always beats one that does not, whatever the distances involved.
+ */
+const DISCONNECTED_PENALTY_M = 1e6;
+
+function candidateNodes(
+  g: Graph,
+  x: number,
+  z: number,
+): Array<{node: number; dist: number}> {
+  const near: Array<{node: number; dist: number}> = [];
+  let best = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < g.xs.length; i++) {
+    const d = Math.hypot(g.xs[i]! - x, g.zs[i]! - z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = i;
+    }
+    if (d <= SNAP_RADIUS_M) near.push({node: i, dist: d});
+  }
+  if (best < 0) return [];
+  near.sort((a, b) => a.dist - b.dist);
+
+  const picked: Array<{node: number; dist: number}> = [];
+  for (const c of near) {
+    if (picked.length >= MAX_CANDIDATES) break;
+    const crowded = picked.some(
+      p =>
+        Math.hypot(
+          g.xs[p.node]! - g.xs[c.node]!,
+          g.zs[p.node]! - g.zs[c.node]!,
+        ) < CANDIDATE_SPACING_M,
+    );
+    if (!crowded) picked.push(c);
+  }
+  // A station well off the end of the track has nothing inside the radius.
+  return picked.length > 0 ? picked : [{node: best, dist: bestDist}];
+}
+
+/**
+ * Choose every station's node together rather than each one independently.
+ *
+ * Snapping each station to its nearest node is wrong wherever a line is really a
+ * bundle of parallel alignments, which on the JR trunk lines is most of central
+ * Tokyo: N02 records the Yamanote, Keihin-Tohoku and Tokaido tracks separately
+ * and consecutive stations land on different ones. The shortest path then has to
+ * hop between corridors, and where the crossover lies behind the station it does
+ * so by running past it and coming back — a visible reversal at Shinagawa, and
+ * another between Shimbashi and Yurakucho.
+ *
+ * So pick the chain of nodes minimising total path length plus a penalty on snap
+ * error. Staying on one alignment is much shorter than weaving between two, so
+ * the cheap chain is the one that picks a corridor and keeps to it. This is the
+ * usual map-matching formulation, minus the probabilities.
+ */
+function snapStations(
+  g: Graph,
+  stations: Array<{x: number; z: number}>,
+): Array<{node: number; dist: number}> {
+  const candidates = stations.map(s => candidateNodes(g, s.x, s.z));
+  if (candidates.some(c => c.length === 0)) return [];
+
+  // cost[j] is the cheapest chain ending at candidate j of the current station.
+  let cost = candidates[0]!.map(c => SNAP_WEIGHT * c.dist);
+  const back: Int32Array[] = [];
+
+  for (let i = 1; i < candidates.length; i++) {
+    const prev = candidates[i - 1]!;
+    const cur = candidates[i]!;
+    const targets = cur.map(c => c.node);
+    const legs = prev.map(c => dijkstra(g, c.node, targets).dist);
+
+    const next = new Float64Array(cur.length).fill(Infinity);
+    const from = new Int32Array(cur.length).fill(-1);
+    for (let j = 0; j < cur.length; j++) {
+      for (let p = 0; p < prev.length; p++) {
+        const leg = legs[p]![cur[j]!.node]!;
+        const total =
+          cost[p]! +
+          (Number.isFinite(leg) ? leg : DISCONNECTED_PENALTY_M) +
+          SNAP_WEIGHT * cur[j]!.dist;
+        if (total < next[j]!) {
+          next[j] = total;
+          from[j] = p;
+        }
+      }
+    }
+    back.push(from);
+    cost = [...next];
+  }
+
+  let j = 0;
+  for (let k = 1; k < cost.length; k++) if (cost[k]! < cost[j]!) j = k;
+
+  const chain = new Array<{node: number; dist: number}>(candidates.length);
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    chain[i] = candidates[i]![j]!;
+    if (i > 0) j = back[i - 1]![j]!;
+  }
+  return chain;
+}
+
 /**
  * Dijkstra with a binary heap. Route graphs are small (a few thousand nodes) but
  * this runs once per station pair, so a linear scan would be needlessly quadratic.
  */
 const edgeKey = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
 
-function shortestPath(
+function dijkstra(
   g: Graph,
   from: number,
-  to: number,
+  targets?: number[],
   blocked?: Set<string>,
-): number[] | null {
+): {dist: Float64Array; prev: Int32Array} {
   const n = g.xs.length;
   const dist = new Float64Array(n).fill(Infinity);
   const prev = new Int32Array(n).fill(-1);
@@ -139,6 +263,11 @@ function shortestPath(
     return top;
   };
 
+  // Stop as soon as every node we were asked about is settled. Without a target
+  // list this runs the graph to exhaustion, which is what the joint snap below
+  // wants when it needs distances to a whole row of candidates at once.
+  const wanted = targets ? new Set(targets) : null;
+  let remaining = wanted ? wanted.size : -1;
   const done = new Uint8Array(n);
   for (;;) {
     const top = pop();
@@ -146,7 +275,7 @@ function shortestPath(
     const [d, u] = top;
     if (done[u]) continue;
     done[u] = 1;
-    if (u === to) break;
+    if (wanted?.has(u) && --remaining === 0) break;
     for (const {to: v, w} of g.adjacency.get(u) ?? []) {
       if (blocked?.has(edgeKey(u, v))) continue;
       const nd = d + w;
@@ -158,6 +287,16 @@ function shortestPath(
     }
   }
 
+  return {dist, prev};
+}
+
+function shortestPath(
+  g: Graph,
+  from: number,
+  to: number,
+  blocked?: Set<string>,
+): number[] | null {
+  const {dist, prev} = dijkstra(g, from, [to], blocked);
   if (dist[to] === Infinity) return null;
   const path: number[] = [];
   for (let at = to; at !== -1; at = prev[at]!) path.push(at);
@@ -334,9 +473,10 @@ export function buildRoute(
   const g = buildGraph(segments);
   const gaps: Array<[string, string]> = [];
 
-  const snapped = stations.map(s => ({
+  const chain = snapStations(g, stations);
+  const snapped = stations.map((s, i) => ({
     ...s,
-    ...nearestNode(g, s.x, s.z),
+    ...(chain[i] ?? nearestNode(g, s.x, s.z)),
   }));
 
   const px: number[] = [];
