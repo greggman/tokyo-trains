@@ -64,6 +64,73 @@
         "有楽町",
         "東京"
       ]
+    },
+    "東日本旅客鉄道 京浜東北線": {
+      "note": [
+        "A line N02 has no record of at all: the Keihin-Tohoku is purely a",
+        "service, running on the Tohoku Main Line north of Tokyo and the Tokaido",
+        "Main Line south of it. So it is assembled entirely from borrowed track.",
+        "",
+        "`avoids` is what makes it visible. Both it and the Yamanote would",
+        "otherwise snap to the same alignment and draw stacked on one line, when",
+        "the thing a rider expects to see is the two of them side by side from",
+        "Tabata round to Shinagawa. N02 does record the parallel tracks — it just",
+        "files them all under one name — so the Yamanote is built first and this",
+        "one is pushed off the track it took."
+      ],
+      "alsoUses": [
+        "東日本旅客鉄道 東北線",
+        "東日本旅客鉄道 東海道線"
+      ],
+      "avoids": [
+        "東日本旅客鉄道 山手線"
+      ],
+      "color": "#00B2E5",
+      "labelEn": "Keihin-Tohoku Line",
+      "within": [
+        35.42,
+        139.55,
+        35.93,
+        139.82
+      ],
+      "stations": [
+        "大宮",
+        "さいたま新都心",
+        "与野",
+        "北浦和",
+        "浦和",
+        "南浦和",
+        "蕨",
+        "西川口",
+        "川口",
+        "赤羽",
+        "東十条",
+        "王子",
+        "上中里",
+        "田端",
+        "西日暮里",
+        "日暮里",
+        "鶯谷",
+        "上野",
+        "御徒町",
+        "秋葉原",
+        "神田",
+        "東京",
+        "有楽町",
+        "新橋",
+        "浜松町",
+        "田町",
+        "高輪ゲートウェイ",
+        "品川",
+        "大井町",
+        "大森",
+        "蒲田",
+        "川崎",
+        "鶴見",
+        "新子安",
+        "東神奈川",
+        "横浜"
+      ]
     }
   }
 }

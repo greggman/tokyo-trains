@@ -26,10 +26,52 @@ export interface Route {
   lengthM: number;
   /** Station pairs no path could be found for; the route jumps straight across. */
   gaps: Array<[string, string]>;
+  /**
+   * Track this route occupies, as `nodeKey`s.
+   *
+   * Fed to a later route's `avoid` so that two services sharing a corridor are
+   * drawn on the two alignments they really use, rather than stacked on one.
+   */
+  usedKeys: Set<string>;
+}
+
+export interface RouteOptions {
+  /**
+   * Track another service has already claimed, as `nodeKey`s.
+   *
+   * Discouraged, not forbidden: the Keihin-Tohoku and the Yamanote run beside
+   * each other for 20 km but still share stretches, and where a corridor narrows
+   * to one recorded alignment there is nothing else to use.
+   */
+  avoid?: Set<string>;
 }
 
 /** Quantisation for merging coincident fragment endpoints, in metres. */
 const WELD = 1.0;
+
+/**
+ * A position, quantised the way the graph welds nodes.
+ *
+ * Node numbers are internal to one graph and every route builds its own, so a
+ * position is how one route names a piece of track to another.
+ */
+export const nodeKey = (x: number, z: number) =>
+  `${Math.round(x / WELD)},${Math.round(z / WELD)}`;
+
+/**
+ * How much longer claimed track is made to look while pathfinding.
+ *
+ * Enough to push a second service onto the alignment beside it, not so much that
+ * it refuses to share track where the data records only one.
+ */
+const AVOID_FACTOR = 3;
+/**
+ * Charged to a station whose candidate node sits on claimed track, in metres.
+ *
+ * Without it the chain will happily leave a station on the other service's
+ * alignment and then weave around it, which lengthens the route.
+ */
+const AVOID_SNAP_PENALTY_M = 250;
 
 interface Graph {
   xs: number[];
@@ -44,7 +86,7 @@ function buildGraph(segments: Float32Array[]): Graph {
   const adjacency = new Map<number, Array<{to: number; w: number}>>();
 
   const nodeAt = (x: number, z: number): number => {
-    const key = `${Math.round(x / WELD)},${Math.round(z / WELD)}`;
+    const key = nodeKey(x, z);
     let id = index.get(key);
     if (id === undefined) {
       id = xs.length;
@@ -170,19 +212,25 @@ function candidateNodes(
 function snapStations(
   g: Graph,
   stations: Array<{x: number; z: number}>,
+  avoided: Uint8Array,
 ): Array<{node: number; dist: number}> {
   const candidates = stations.map(s => candidateNodes(g, s.x, s.z));
   if (candidates.some(c => c.length === 0)) return [];
 
+  const snapCost = (c: {node: number; dist: number}) =>
+    SNAP_WEIGHT * c.dist + (avoided[c.node] ? AVOID_SNAP_PENALTY_M : 0);
+
   // cost[j] is the cheapest chain ending at candidate j of the current station.
-  let cost = candidates[0]!.map(c => SNAP_WEIGHT * c.dist);
+  let cost = candidates[0]!.map(snapCost);
   const back: Int32Array[] = [];
 
   for (let i = 1; i < candidates.length; i++) {
     const prev = candidates[i - 1]!;
     const cur = candidates[i]!;
     const targets = cur.map(c => c.node);
-    const legs = prev.map(c => dijkstra(g, c.node, targets).dist);
+    const legs = prev.map(
+      c => dijkstra(g, c.node, targets, undefined, avoided).dist,
+    );
 
     const next = new Float64Array(cur.length).fill(Infinity);
     const from = new Int32Array(cur.length).fill(-1);
@@ -192,7 +240,7 @@ function snapStations(
         const total =
           cost[p]! +
           (Number.isFinite(leg) ? leg : DISCONNECTED_PENALTY_M) +
-          SNAP_WEIGHT * cur[j]!.dist;
+          snapCost(cur[j]!);
         if (total < next[j]!) {
           next[j] = total;
           from[j] = p;
@@ -225,6 +273,7 @@ function dijkstra(
   from: number,
   targets?: number[],
   blocked?: Set<string>,
+  avoided?: Uint8Array,
 ): {dist: Float64Array; prev: Int32Array} {
   const n = g.xs.length;
   const dist = new Float64Array(n).fill(Infinity);
@@ -278,7 +327,10 @@ function dijkstra(
     if (wanted?.has(u) && --remaining === 0) break;
     for (const {to: v, w} of g.adjacency.get(u) ?? []) {
       if (blocked?.has(edgeKey(u, v))) continue;
-      const nd = d + w;
+      // Claimed track is made to look longer, not removed. These distances only
+      // ever *choose* a path; the arc lengths the route reports are measured
+      // from the coordinates it ends up with.
+      const nd = d + (avoided?.[v] ? w * AVOID_FACTOR : w);
       if (nd < dist[v]!) {
         dist[v] = nd;
         prev[v] = u;
@@ -295,8 +347,9 @@ function shortestPath(
   from: number,
   to: number,
   blocked?: Set<string>,
+  avoided?: Uint8Array,
 ): number[] | null {
-  const {dist, prev} = dijkstra(g, from, [to], blocked);
+  const {dist, prev} = dijkstra(g, from, [to], blocked, avoided);
   if (dist[to] === Infinity) return null;
   const path: number[] = [];
   for (let at = to; at !== -1; at = prev[at]!) path.push(at);
@@ -469,11 +522,19 @@ function distancesFrom(g: Graph, from: number): Float64Array {
 export function buildRoute(
   segments: Float32Array[],
   stations: Array<{id: string; x: number; z: number}>,
+  options: RouteOptions = {},
 ): Route {
   const g = buildGraph(segments);
   const gaps: Array<[string, string]> = [];
 
-  const chain = snapStations(g, stations);
+  const avoided = new Uint8Array(g.xs.length);
+  if (options.avoid?.size) {
+    for (let i = 0; i < g.xs.length; i++) {
+      if (options.avoid.has(nodeKey(g.xs[i]!, g.zs[i]!))) avoided[i] = 1;
+    }
+  }
+
+  const chain = snapStations(g, stations, avoided);
   const snapped = stations.map((s, i) => ({
     ...s,
     ...(chain[i] ?? nearestNode(g, s.x, s.z)),
@@ -502,7 +563,13 @@ export function buildRoute(
     if (i === 0) {
       pushPoint(g.xs[s.node]!, g.zs[s.node]!);
     } else {
-      const path = shortestPath(g, snapped[i - 1]!.node, s.node);
+      const path = shortestPath(
+        g,
+        snapped[i - 1]!.node,
+        s.node,
+        undefined,
+        avoided,
+      );
       if (path) {
         // Skip the first node: it is the previous station, already emitted.
         for (let k = 1; k < path.length; k++) {
@@ -524,7 +591,7 @@ export function buildRoute(
   const first = snapped[0];
   const last = snapped[snapped.length - 1];
   if (first && last && snapped.length >= 3 && first.node !== last.node) {
-    const back = shortestPath(g, last.node, first.node, usedEdges);
+    const back = shortestPath(g, last.node, first.node, usedEdges, avoided);
     if (back && back.length > 1) {
       for (let k = 1; k < back.length; k++) {
         pushPoint(g.xs[back[k]!]!, g.zs[back[k]!]!);
@@ -538,9 +605,11 @@ export function buildRoute(
   }
 
   const points = new Float32Array(px.length * 2);
+  const usedKeys = new Set<string>();
   for (let i = 0; i < px.length; i++) {
     points[i * 2] = px[i]!;
     points[i * 2 + 1] = pz[i]!;
+    usedKeys.add(nodeKey(px[i]!, pz[i]!));
   }
 
   return {
@@ -550,5 +619,6 @@ export function buildRoute(
     stations: out,
     lengthM: total,
     gaps,
+    usedKeys,
   };
 }
