@@ -172,4 +172,50 @@ check(
   Math.abs(result.farTapRatio - 1) < 0.01,
 );
 
+// --- orbiting under the ground -------------------------------------------
+// Shift-drag is the only way to get beneath the city, and the point of an x-ray
+// is that a station stacked four levels deep reads differently from below.
+const under = await page.evaluate(() => {
+  const canvas = document.querySelector('#view');
+  const {camera} = window.tsubway;
+  canvas.setPointerCapture = () => {};
+  camera.snapTo({
+    targetX: 0, targetY: -12, targetZ: 0, distance: 900, yaw: 0.6, pitch: 0.26,
+  });
+  const send = (type, x, y) =>
+    canvas.dispatchEvent(
+      new PointerEvent(type, {
+        pointerId: 1, clientX: x, clientY: y, pointerType: 'mouse',
+        shiftKey: true, buttons: 1, bubbles: true, isPrimary: true,
+      }),
+    );
+  send('pointerdown', 400, 250);
+  for (let i = 1; i <= 30; i++) send('pointermove', 400, 250 - i * 10);
+  send('pointerup', 400, 250 - 300);
+  camera.update(1);
+  const pitchUnder = camera.current.pitch;
+  const eyeUnder = camera.eye[1];
+
+  // Nothing degenerates anywhere in the range, including at the poles where the
+  // view direction is parallel to the up vector lookAt is given.
+  let worst = 0;
+  let bad = 0;
+  for (let p = -2; p <= 2; p += 0.02) {
+    camera.snapTo({
+      targetX: 0, targetY: 0, targetZ: 0, distance: 900, yaw: 0.6, pitch: p,
+    });
+    camera.update(0.016);
+    const m = camera.computeViewProj(1.6);
+    worst = Math.max(worst, Math.abs(camera.current.pitch));
+    if ([...m, ...camera.eye].some(v => !Number.isFinite(v))) bad++;
+  }
+  return {pitchUnder, eyeUnder, worst, bad};
+});
+
+console.log(JSON.stringify(under, null, 1));
+check('shift-drag gets below the horizon', under.pitchUnder < -0.5);
+check('and puts the eye under the ground', under.eyeUnder < -100);
+check('pitch clamps just short of straight up', under.worst < Math.PI / 2);
+check('no pitch produces a broken matrix', under.bad === 0);
+
 await browser.close();

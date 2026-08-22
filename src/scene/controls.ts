@@ -381,7 +381,10 @@ export class Controls {
     const scale = (d.distance * 2) / this.canvas.clientHeight;
     const sin = Math.sin(d.yaw);
     const cos = Math.cos(d.yaw);
-    const forwardScale = 1 / Math.max(0.2, Math.sin(d.pitch));
+    // Absolute, because pitch can be negative now: from underneath, the ground
+    // is still foreshortened by however far the camera is tipped, just the other
+    // way up.
+    const forwardScale = 1 / Math.max(0.2, Math.abs(Math.sin(d.pitch)));
     d.targetX -= (dxPixels * cos - dyPixels * sin * forwardScale) * scale;
     d.targetZ += (dxPixels * sin + dyPixels * cos * forwardScale) * scale;
   }

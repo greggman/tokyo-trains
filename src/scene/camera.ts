@@ -23,8 +23,18 @@ export interface CameraPose {
 
 const MIN_DISTANCE = 200;
 const MAX_DISTANCE = 400_000;
-const MIN_PITCH = 0.08;
+/**
+ * Pitch runs from straight down to straight up, so the camera can be flown
+ * under the city and look back at the underside of it. That is the whole point
+ * of an x-ray: a station complex stacked four levels deep reads quite
+ * differently from below.
+ *
+ * The margin at each end is because `lookAt` has world-up for its up vector,
+ * and at exactly +/- a quarter turn the view direction is parallel to it and
+ * the basis collapses.
+ */
 const MAX_PITCH = Math.PI / 2 - 0.001;
+const MIN_PITCH = -MAX_PITCH;
 
 /** Higher converges faster. ~10 settles in a few hundred ms without overshoot. */
 const LAMBDA = 11;
