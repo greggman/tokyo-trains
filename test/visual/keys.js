@@ -35,6 +35,7 @@ const hold = async (key, ms = 260) => {
   const after = await desired();
   return {
     dx: after.targetX - before.targetX,
+    dy: after.targetY - before.targetY,
     dz: after.targetZ - before.targetZ,
     dyaw: after.yaw - before.yaw,
     dpitch: after.pitch - before.pitch,
@@ -62,13 +63,25 @@ out.right = await hold('ArrowRight');
   await page.keyboard.up('w');
   await page.keyboard.up('d');
   const after = await desired();
-  out.diagonalStrafe = Math.hypot(
+  out.diagonal = Math.hypot(
     after.targetX - before.targetX,
+    after.targetY - before.targetY,
     after.targetZ - before.targetZ,
   );
-  out.diagonalRatio = after.distance / before.distance;
 }
-out.straightStrafe = Math.hypot(out.d.dx, out.d.dz);
+out.straight = Math.hypot(out.w.dx, out.w.dy, out.w.dz);
+
+// Held long enough, it flies clean through the ground — the thing the wheel
+// cannot do, since the wheel only ever winches in towards a target.
+{
+  await reset();
+  await page.keyboard.down('w');
+  await new Promise(r => setTimeout(r, 700));
+  await page.keyboard.up('w');
+  const after = await desired();
+  out.belowGround = after.targetY;
+  out.belowGroundRatio = after.distance / 4000;
+}
 
 // Speed follows zoom, or a step is invisible from orbit and a mile wide inside
 // a station.
@@ -177,32 +190,51 @@ console.log(JSON.stringify(out, null, 1));
 const check = (name, ok) => console.log((ok ? 'PASS  ' : 'FAIL  ') + name);
 const near = (a, b, tol) => Math.abs(a - b) < tol;
 
-// W and S run along the camera's own z: the eye slides down the line it is
-// already looking along, so the distance changes and nothing else does.
-check('W moves along the camera z, towards what it looks at', out.w.ratio < 0.8);
-check('S moves back along it', out.s.ratio > 1.25);
+// W and S fly along the camera's z: the whole rig translates, so position
+// changes and nothing else does. Reset pitch is 0.8 rad, looking down, so
+// forward has a real downward component.
+check('W flies forward along the camera z', out.w.dz < -100 && out.w.dy < -100);
+check('S flies back along it', out.s.dz > 100 && out.s.dy > 100);
 check(
-  'the dolly leaves the orbit target where it was',
-  Math.abs(out.w.dx) < 1e-6 && Math.abs(out.w.dz) < 1e-6,
+  'flying keeps the camera rig rigid',
+  near(out.w.ratio, 1, 1e-9) &&
+    Math.abs(out.w.dyaw) < 1e-9 &&
+    Math.abs(out.w.dpitch) < 1e-9,
 );
 check(
-  'and leaves the angles alone',
-  Math.abs(out.w.dyaw) < 1e-9 && Math.abs(out.w.dpitch) < 1e-9,
+  'it goes anywhere, including under the ground',
+  out.belowGround < -500 && near(out.belowGroundRatio, 1, 1e-9),
+);
+check(
+  'W and S are opposites',
+  near(out.w.dz + out.s.dz, 0, Math.abs(out.w.dz) * 0.05) &&
+    near(out.w.dy + out.s.dy, 0, Math.abs(out.w.dy) * 0.05),
+);
+// Pitch is 0.8 rad at reset, so forward is (0, -sin .8, -cos .8): the descent
+// and the northward run are in that ratio, which is the check that this really
+// is the look vector and not a guess at it.
+check(
+  'forward is the look vector',
+  near(out.w.dy / out.w.dz, Math.tan(0.8), 0.01),
 );
 check('D strafes east', out.d.dx > 100 && Math.abs(out.d.dz) < 1);
 check('A strafes west', out.a.dx < -100 && Math.abs(out.a.dz) < 1);
-check('strafing stays level', near(out.d.ratio, 1, 1e-9) && Math.abs(out.d.dpitch) < 1e-9);
-check('ArrowUp matches W', near(out.up.ratio, out.w.ratio, 0.15));
+check(
+  'strafing stays level',
+  near(out.d.ratio, 1, 1e-9) &&
+    Math.abs(out.d.dpitch) < 1e-9 &&
+    Math.abs(out.d.dy) < 1e-9,
+);
+check('ArrowUp matches W', near(out.up.dz, out.w.dz, Math.abs(out.w.dz) * 0.5));
 check(
   'ArrowRight matches D',
   near(out.right.dx, out.d.dx, Math.abs(out.d.dx) * 0.5),
 );
+check('a diagonal is no faster than an axis', out.diagonal < out.straight * 1.15);
 check(
-  'a diagonal is no faster than an axis',
-  out.diagonalStrafe < out.straightStrafe * 1.15 &&
-    out.diagonalRatio > out.w.ratio - 1e-6,
+  'speed scales with distance',
+  out.farStrafe > Math.hypot(out.d.dx, out.d.dz) * 5,
 );
-check('strafe speed scales with distance', out.farStrafe > out.straightStrafe * 5);
 check('releasing stops the camera', out.driftAfterRelease < 1);
 check('a focused text field keeps its keys', out.typingMoved < 1);
 check('a focused checkbox does not', out.checkboxFound && out.checkboxMoved > 100);

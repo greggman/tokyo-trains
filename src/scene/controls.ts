@@ -27,7 +27,7 @@ const ORBIT_SPEED = 0.006;
 const WHEEL_SPEED = 0.0016;
 
 /**
- * Keyboard strafe speed, as a fraction of the camera's distance per second.
+ * Keyboard flying speed, as a fraction of the camera's distance per second.
  *
  * Scaled by distance for the same reason the drag pan is anchored to the ground:
  * a step that crosses a platform concourse is invisible from 42 km up. The view
@@ -36,17 +36,6 @@ const WHEEL_SPEED = 0.0016;
  * heading for.
  */
 const KEY_PAN_SPEED = 0.55;
-
-/**
- * Dolly speed for W and S, in e-folds of distance per second.
- *
- * W and S run along the camera's own z axis rather than across the ground.
- * Sliding the eye along the line it is already looking down leaves yaw and pitch
- * untouched and changes only the distance, so this is a dolly — and it is
- * exponential for the same reason the wheel is, to feel the same at 300 m as at
- * 40 km.
- */
-const KEY_DOLLY_SPEED = 1.3;
 
 /** Held keys that pan, by `code` so the layout under the fingers is what counts. */
 const PAN_KEYS = new Set([
@@ -197,10 +186,12 @@ export class Controls {
   /**
    * Advance held-key movement. Call once a frame with the frame's delta.
    *
-   * W and S run along the camera's z axis and A and D across it, which is the
-   * flycam arrangement rather than the map one: forward is where the lens
-   * points, so pitched over it carries you down towards what you are looking at
-   * rather than out across the ground.
+   * W and S fly along the camera's z axis and A and D across it. Flying means
+   * the whole rig translates — distance, yaw and pitch all stay put and the
+   * orbit target travels with the eye — so this goes anywhere, including down
+   * through the ground and out the other side of a station. That is the
+   * difference between it and the wheel, which only ever winches the eye in
+   * towards a target it can never pass.
    *
    * Polled per frame rather than moved per keydown, so travel is the same on a
    * 144 Hz display as on a 60 Hz one and does not stutter along with the
@@ -224,18 +215,23 @@ export class Controls {
     const len = Math.hypot(forward, right);
 
     if (forward !== 0) {
-      // The eye already sits on the line through the target that it is looking
-      // along, so sliding it that way is purely a change of distance. Yaw and
-      // pitch come out untouched, which is what makes this the camera's z and
-      // not an approximation of it.
-      d.distance *= Math.exp((-forward * KEY_DOLLY_SPEED * dt) / len);
+      // Where the lens points, in full: the eye sits at
+      // target + distance * (cos pitch sin yaw, sin pitch, cos pitch cos yaw),
+      // so it looks along the negative of that, already unit length. Moving the
+      // target along it carries the eye the same way, which is why nothing but
+      // position changes. Pitched over, forward has a downward component and
+      // flying forward descends — as it should.
+      const cosPitch = Math.cos(d.pitch);
+      const step = (KEY_PAN_SPEED * d.distance * dt * forward) / len;
+      d.targetX += -cosPitch * Math.sin(d.yaw) * step;
+      d.targetY += -Math.sin(d.pitch) * step;
+      d.targetZ += -cosPitch * Math.cos(d.yaw) * step;
     }
 
     if (right !== 0) {
-      // Across the ground, not across the film plane: the eye sits at
-      // target + distance * (sin yaw, ., cos yaw), and right is that turned a
-      // quarter turn. Level whatever the pitch, so strafing cannot fly you into
-      // the ground or up off it.
+      // Level whatever the pitch, unlike forward: right is the forward vector
+      // turned a quarter turn about the world's up, so it has no y and strafing
+      // holds whatever height flying got you to.
       const step = (KEY_PAN_SPEED * d.distance * dt * right) / len;
       d.targetX += Math.cos(d.yaw) * step;
       d.targetZ += -Math.sin(d.yaw) * step;
