@@ -28,6 +28,8 @@ export function showAbout(caveats: Caveat[]): void {
   }
 
   const overlay = document.createElement('div');
+  // Marks this as covering the map; see modalIsOpen in scene/controls.ts.
+  overlay.dataset['modal'] = '';
   overlay.id = 'about';
   overlay.innerHTML = `
     <div class="about-panel" role="dialog" aria-modal="true"

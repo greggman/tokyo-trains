@@ -1,0 +1,212 @@
+/**
+ * Drives real key events at the page and checks the camera pans.
+ *
+ * Held-key panning is a frame-loop behaviour, not a per-event one, so this has
+ * to hold a key down over real frames rather than dispatch and measure. That is
+ * also the only way to catch the thing most likely to break it: a key that
+ * sticks down, or one the page swallows before the map sees it.
+ */
+import puppeteer from 'puppeteer';
+
+const browser = await puppeteer.launch();
+const page = await browser.newPage();
+await page.setViewport({width: 900, height: 700});
+page.on('pageerror', e => console.log('PAGEERROR:', e.message.slice(0, 200)));
+await page.goto('http://localhost:8080/', {waitUntil: 'networkidle0'});
+await new Promise(r => setTimeout(r, 2500));
+await page.evaluate(() => document.querySelector('.about-dismiss')?.click());
+
+const reset = () =>
+  page.evaluate(() =>
+    window.tsubway.camera.snapTo({
+      targetX: 0, targetY: 0, targetZ: 0,
+      distance: 4000, yaw: 0, pitch: 0.8,
+    }),
+  );
+const desired = () => page.evaluate(() => ({...window.tsubway.camera.desired}));
+
+/** Hold a key for a while and report how the orbit target moved. */
+const hold = async (key, ms = 260) => {
+  await reset();
+  const before = await desired();
+  await page.keyboard.down(key);
+  await new Promise(r => setTimeout(r, ms));
+  await page.keyboard.up(key);
+  const after = await desired();
+  return {
+    dx: after.targetX - before.targetX,
+    dz: after.targetZ - before.targetZ,
+    dyaw: after.yaw - before.yaw,
+    dpitch: after.pitch - before.pitch,
+    ratio: after.distance / before.distance,
+  };
+};
+
+const out = {};
+// Yaw 0 looks north, and north is -z, so W should decrease z and move nowhere
+// in x. The others follow round.
+out.w = await hold('w');
+out.s = await hold('s');
+out.d = await hold('d');
+out.a = await hold('a');
+out.up = await hold('ArrowUp');
+out.right = await hold('ArrowRight');
+
+// Diagonals must not travel faster than the axes, on either axis.
+{
+  await reset();
+  const before = await desired();
+  await page.keyboard.down('w');
+  await page.keyboard.down('d');
+  await new Promise(r => setTimeout(r, 260));
+  await page.keyboard.up('w');
+  await page.keyboard.up('d');
+  const after = await desired();
+  out.diagonalStrafe = Math.hypot(
+    after.targetX - before.targetX,
+    after.targetZ - before.targetZ,
+  );
+  out.diagonalRatio = after.distance / before.distance;
+}
+out.straightStrafe = Math.hypot(out.d.dx, out.d.dz);
+
+// Speed follows zoom, or a step is invisible from orbit and a mile wide inside
+// a station.
+{
+  await page.evaluate(() =>
+    window.tsubway.camera.snapTo({
+      targetX: 0, targetY: 0, targetZ: 0,
+      distance: 40000, yaw: 0, pitch: 0.8,
+    }),
+  );
+  const before = await desired();
+  await page.keyboard.down('d');
+  await new Promise(r => setTimeout(r, 260));
+  await page.keyboard.up('d');
+  const after = await desired();
+  out.farStrafe = Math.abs(after.targetX - before.targetX);
+}
+
+// Released keys stop the camera.
+{
+  await reset();
+  await page.keyboard.down('d');
+  await new Promise(r => setTimeout(r, 150));
+  await page.keyboard.up('d');
+  await new Promise(r => setTimeout(r, 150));
+  const a = await desired();
+  await new Promise(r => setTimeout(r, 250));
+  const b = await desired();
+  out.driftAfterRelease = Math.abs(b.targetX - a.targetX);
+}
+
+// A focused text field keeps its keys.
+{
+  await reset();
+  const before = await desired();
+  await page.evaluate(() => {
+    const input = document.createElement('input');
+    input.id = 'probe';
+    document.body.append(input);
+    input.focus();
+  });
+  await page.keyboard.down('d');
+  await new Promise(r => setTimeout(r, 260));
+  await page.keyboard.up('d');
+  const after = await desired();
+  out.typingMoved = Math.hypot(
+    after.targetX - before.targetX,
+    after.targetZ - before.targetZ,
+  );
+  await page.evaluate(() => document.querySelector('#probe')?.remove());
+}
+
+// A ticked legend checkbox keeping focus must not deaden the map.
+{
+  await reset();
+  const found = await page.evaluate(() => {
+    const box = document.querySelector('#ui input[type=checkbox]');
+    if (!box) return false;
+    box.focus();
+    return document.activeElement === box;
+  });
+  out.checkboxFound = found;
+  const before = await desired();
+  await page.keyboard.down('d');
+  await new Promise(r => setTimeout(r, 260));
+  await page.keyboard.up('d');
+  const after = await desired();
+  out.checkboxMoved = Math.hypot(
+    after.targetX - before.targetX,
+    after.targetZ - before.targetZ,
+  );
+}
+
+// The disclaimer covers the map and scrolls; while it is up the keys are its.
+{
+  await reset();
+  const before = await desired();
+  await page.evaluate(() =>
+    document.querySelector('#about')?.classList.remove('hidden'),
+  );
+  await page.keyboard.down('d');
+  await new Promise(r => setTimeout(r, 260));
+  await page.keyboard.up('d');
+  const after = await desired();
+  out.modalMoved = Math.hypot(
+    after.targetX - before.targetX,
+    after.targetZ - before.targetZ,
+  );
+  await page.evaluate(() =>
+    document.querySelector('.about-dismiss')?.click(),
+  );
+  // ...and works again once it is dismissed.
+  const mid = await desired();
+  await page.keyboard.down('d');
+  await new Promise(r => setTimeout(r, 260));
+  await page.keyboard.up('d');
+  const end = await desired();
+  out.afterModalMoved = Math.hypot(
+    end.targetX - mid.targetX,
+    end.targetZ - mid.targetZ,
+  );
+}
+
+console.log(JSON.stringify(out, null, 1));
+
+const check = (name, ok) => console.log((ok ? 'PASS  ' : 'FAIL  ') + name);
+const near = (a, b, tol) => Math.abs(a - b) < tol;
+
+// W and S run along the camera's own z: the eye slides down the line it is
+// already looking along, so the distance changes and nothing else does.
+check('W moves along the camera z, towards what it looks at', out.w.ratio < 0.8);
+check('S moves back along it', out.s.ratio > 1.25);
+check(
+  'the dolly leaves the orbit target where it was',
+  Math.abs(out.w.dx) < 1e-6 && Math.abs(out.w.dz) < 1e-6,
+);
+check(
+  'and leaves the angles alone',
+  Math.abs(out.w.dyaw) < 1e-9 && Math.abs(out.w.dpitch) < 1e-9,
+);
+check('D strafes east', out.d.dx > 100 && Math.abs(out.d.dz) < 1);
+check('A strafes west', out.a.dx < -100 && Math.abs(out.a.dz) < 1);
+check('strafing stays level', near(out.d.ratio, 1, 1e-9) && Math.abs(out.d.dpitch) < 1e-9);
+check('ArrowUp matches W', near(out.up.ratio, out.w.ratio, 0.15));
+check(
+  'ArrowRight matches D',
+  near(out.right.dx, out.d.dx, Math.abs(out.d.dx) * 0.5),
+);
+check(
+  'a diagonal is no faster than an axis',
+  out.diagonalStrafe < out.straightStrafe * 1.15 &&
+    out.diagonalRatio > out.w.ratio - 1e-6,
+);
+check('strafe speed scales with distance', out.farStrafe > out.straightStrafe * 5);
+check('releasing stops the camera', out.driftAfterRelease < 1);
+check('a focused text field keeps its keys', out.typingMoved < 1);
+check('a focused checkbox does not', out.checkboxFound && out.checkboxMoved > 100);
+check('the disclaimer keeps the keys while it is up', out.modalMoved < 1);
+check('dismissing it gives them back', out.afterModalMoved > 100);
+
+await browser.close();

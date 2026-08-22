@@ -18,11 +18,78 @@
  *
  * Tilt is the one a phone otherwise has no way to reach, and an x-ray of a
  * station complex is unreadable from directly overhead.
+ *
+ * WASD (and the arrow keys) pan, held rather than tapped — see `update`.
  */
 import type {OrbitCamera} from './camera.ts';
 
 const ORBIT_SPEED = 0.006;
 const WHEEL_SPEED = 0.0016;
+
+/**
+ * Keyboard strafe speed, as a fraction of the camera's distance per second.
+ *
+ * Scaled by distance for the same reason the drag pan is anchored to the ground:
+ * a step that crosses a platform concourse is invisible from 42 km up. The view
+ * is about 0.93 x distance wide, so this is a little over half a screen per
+ * second at every zoom, which is brisk without overshooting what you were
+ * heading for.
+ */
+const KEY_PAN_SPEED = 0.55;
+
+/**
+ * Dolly speed for W and S, in e-folds of distance per second.
+ *
+ * W and S run along the camera's own z axis rather than across the ground.
+ * Sliding the eye along the line it is already looking down leaves yaw and pitch
+ * untouched and changes only the distance, so this is a dolly — and it is
+ * exponential for the same reason the wheel is, to feel the same at 300 m as at
+ * 40 km.
+ */
+const KEY_DOLLY_SPEED = 1.3;
+
+/** Held keys that pan, by `code` so the layout under the fingers is what counts. */
+const PAN_KEYS = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'ArrowUp',
+  'ArrowLeft',
+  'ArrowDown',
+  'ArrowRight',
+]);
+
+/**
+ * Whether the focused element wants these keys more than the map does.
+ *
+ * Checkboxes and radios are deliberately excluded: they do nothing with WASD or
+ * the arrows, and having the map go dead because a legend tick box still has
+ * focus would be baffling.
+ */
+/**
+ * Whether something modal is on screen.
+ *
+ * The disclaimer covers the whole viewport and scrolls, so while it is up the
+ * arrow keys belong to it — swallowing them to pan a map nobody can see is the
+ * kind of thing that reads as the page being broken. Marked with an attribute
+ * rather than looked up by id: this file has no business knowing what the UI
+ * calls its overlays, and any future one gets the same treatment for free.
+ */
+function modalIsOpen(): boolean {
+  return document.querySelector('[data-modal]:not(.hidden)') !== null;
+}
+
+function consumesKeys(el: Element | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  if (el.tagName === 'INPUT') {
+    const type = (el as HTMLInputElement).type;
+    return type !== 'checkbox' && type !== 'radio';
+  }
+  return false;
+}
 
 /**
  * Double-tap then slide to zoom: how long after a tap a second one counts, and
@@ -82,6 +149,8 @@ export class Controls {
   } | null = null;
   /** World point held under the cursor for the duration of a drag. */
   private grab: [number, number, number] | null = null;
+  /** Pan keys currently held down. */
+  private readonly held = new Set<string>();
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -100,6 +169,77 @@ export class Controls {
     canvas.addEventListener('touchstart', this.onTouch, {passive: false});
     canvas.addEventListener('touchmove', this.onTouch, {passive: false});
     canvas.addEventListener('contextmenu', e => e.preventDefault());
+    // On the window, not the canvas: a canvas is not focusable, so keys would
+    // otherwise only arrive after the reader had clicked something else.
+    window.addEventListener('keydown', this.onKey);
+    window.addEventListener('keyup', this.onKey);
+    // Keys stick down if the tab loses focus mid-press — alt-tab, a devtools
+    // window — because the keyup lands somewhere else.
+    window.addEventListener('blur', this.onBlur);
+  }
+
+  private readonly onKey = (e: KeyboardEvent) => {
+    // Leave the browser's own shortcuts alone.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!PAN_KEYS.has(e.code)) return;
+    if (e.type === 'keyup') {
+      this.held.delete(e.code);
+      return;
+    }
+    if (consumesKeys(document.activeElement) || modalIsOpen()) return;
+    // Stops the arrow keys scrolling the page behind the canvas.
+    e.preventDefault();
+    this.held.add(e.code);
+  };
+
+  private readonly onBlur = () => this.held.clear();
+
+  /**
+   * Advance held-key movement. Call once a frame with the frame's delta.
+   *
+   * W and S run along the camera's z axis and A and D across it, which is the
+   * flycam arrangement rather than the map one: forward is where the lens
+   * points, so pitched over it carries you down towards what you are looking at
+   * rather than out across the ground.
+   *
+   * Polled per frame rather than moved per keydown, so travel is the same on a
+   * 144 Hz display as on a 60 Hz one and does not stutter along with the
+   * operating system's key-repeat delay. Like every other input here it writes
+   * to `desired` and lets the spring do the moving, which is why a key held
+   * during a fly-to blends with it instead of fighting it.
+   */
+  update(dt: number): void {
+    if (this.held.size === 0) return;
+    const h = this.held;
+    const forward =
+      (h.has('KeyW') || h.has('ArrowUp') ? 1 : 0) -
+      (h.has('KeyS') || h.has('ArrowDown') ? 1 : 0);
+    const right =
+      (h.has('KeyD') || h.has('ArrowRight') ? 1 : 0) -
+      (h.has('KeyA') || h.has('ArrowLeft') ? 1 : 0);
+    if (forward === 0 && right === 0) return;
+
+    const d = this.camera.desired;
+    // Normalised, or holding two keys would travel 1.41x as fast diagonally.
+    const len = Math.hypot(forward, right);
+
+    if (forward !== 0) {
+      // The eye already sits on the line through the target that it is looking
+      // along, so sliding it that way is purely a change of distance. Yaw and
+      // pitch come out untouched, which is what makes this the camera's z and
+      // not an approximation of it.
+      d.distance *= Math.exp((-forward * KEY_DOLLY_SPEED * dt) / len);
+    }
+
+    if (right !== 0) {
+      // Across the ground, not across the film plane: the eye sits at
+      // target + distance * (sin yaw, ., cos yaw), and right is that turned a
+      // quarter turn. Level whatever the pitch, so strafing cannot fly you into
+      // the ground or up off it.
+      const step = (KEY_PAN_SPEED * d.distance * dt * right) / len;
+      d.targetX += Math.cos(d.yaw) * step;
+      d.targetZ += -Math.sin(d.yaw) * step;
+    }
   }
 
   private centroid(): Pointer {

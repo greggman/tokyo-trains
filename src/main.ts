@@ -724,7 +724,7 @@ async function main(): Promise<void> {
     yaw: 0,
     pitch: 1.15,
   });
-  new Controls(canvas, camera);
+  const controls = new Controls(canvas, camera);
 
   ui.setComplexButtons(
     complexFiles.map(file => ({
@@ -966,6 +966,7 @@ async function main(): Promise<void> {
       canvas.height = height;
     }
 
+    controls.update(dt);
     camera.update(dt);
     renderer.time = nowMs / 1000;
 
