@@ -50,9 +50,49 @@ export class OrbitCamera {
   /** Eye position in world metres, recomputed each update. */
   readonly eye = new Float64Array(3);
 
+  private readonly forwardVec = new Float64Array(3);
+  private readonly rightVec = new Float64Array(3);
+
   constructor(initial: CameraPose) {
     this.current = {...initial};
     this.desired = {...initial};
+  }
+
+  /**
+   * The camera's z axis: unit, from the eye towards the target.
+   *
+   * Here rather than re-derived by whoever needs it, so there is one statement
+   * of which way the camera faces and it cannot drift from the one `update`
+   * uses. That builds the eye as
+   * target + distance * (cos pitch sin yaw, sin pitch, cos pitch cos yaw), so
+   * looking the other way is the negative of that offset — already unit length,
+   * since cos^2 + sin^2 does the normalising for us.
+   *
+   * Reads `desired` for the same reason `groundPointAt` does: input should
+   * compose into where the camera is going, not into wherever the spring has
+   * got to.
+   */
+  forwardAxis(): Float64Array {
+    const d = this.desired;
+    const cosPitch = Math.cos(d.pitch);
+    this.forwardVec[0] = -cosPitch * Math.sin(d.yaw);
+    this.forwardVec[1] = -Math.sin(d.pitch);
+    this.forwardVec[2] = -cosPitch * Math.cos(d.yaw);
+    return this.forwardVec;
+  }
+
+  /**
+   * The camera's x axis: unit, pointing right.
+   *
+   * forward x world-up, which cancels the pitch entirely and leaves no y. The
+   * camera never rolls, so right is always level however far it is tipped over.
+   */
+  rightAxis(): Float64Array {
+    const d = this.desired;
+    this.rightVec[0] = Math.cos(d.yaw);
+    this.rightVec[1] = 0;
+    this.rightVec[2] = -Math.sin(d.yaw);
+    return this.rightVec;
   }
 
   clamp(pose: CameraPose): void {

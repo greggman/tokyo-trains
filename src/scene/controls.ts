@@ -186,12 +186,12 @@ export class Controls {
   /**
    * Advance held-key movement. Call once a frame with the frame's delta.
    *
-   * W and S fly along the camera's z axis and A and D across it. Flying means
-   * the whole rig translates — distance, yaw and pitch all stay put and the
-   * orbit target travels with the eye — so this goes anywhere, including down
-   * through the ground and out the other side of a station. That is the
-   * difference between it and the wheel, which only ever winches the eye in
-   * towards a target it can never pass.
+   * W and S fly along the camera's z axis and A and D along its x, both of them
+   * just that axis times a speed. Flying means the whole rig translates —
+   * distance, yaw and pitch all stay put and the orbit target travels with the
+   * eye — so this goes anywhere, including down through the ground and out the
+   * other side of a station. That is the difference between it and the wheel,
+   * which only ever winches the eye in towards a target it can never pass.
    *
    * Polled per frame rather than moved per keydown, so travel is the same on a
    * 144 Hz display as on a 60 Hz one and does not stutter along with the
@@ -214,28 +214,17 @@ export class Controls {
     // Normalised, or holding two keys would travel 1.41x as fast diagonally.
     const len = Math.hypot(forward, right);
 
-    if (forward !== 0) {
-      // Where the lens points, in full: the eye sits at
-      // target + distance * (cos pitch sin yaw, sin pitch, cos pitch cos yaw),
-      // so it looks along the negative of that, already unit length. Moving the
-      // target along it carries the eye the same way, which is why nothing but
-      // position changes. Pitched over, forward has a downward component and
-      // flying forward descends — as it should.
-      const cosPitch = Math.cos(d.pitch);
-      const step = (KEY_PAN_SPEED * d.distance * dt * forward) / len;
-      d.targetX += -cosPitch * Math.sin(d.yaw) * step;
-      d.targetY += -Math.sin(d.pitch) * step;
-      d.targetZ += -cosPitch * Math.cos(d.yaw) * step;
-    }
+    const move = (axis: Float64Array, amount: number) => {
+      const step = (KEY_PAN_SPEED * d.distance * dt * amount) / len;
+      d.targetX += axis[0]! * step;
+      d.targetY += axis[1]! * step;
+      d.targetZ += axis[2]! * step;
+    };
 
-    if (right !== 0) {
-      // Level whatever the pitch, unlike forward: right is the forward vector
-      // turned a quarter turn about the world's up, so it has no y and strafing
-      // holds whatever height flying got you to.
-      const step = (KEY_PAN_SPEED * d.distance * dt * right) / len;
-      d.targetX += Math.cos(d.yaw) * step;
-      d.targetZ += -Math.sin(d.yaw) * step;
-    }
+    // The camera's own axes, scaled. Moving the target carries the eye with it,
+    // so distance, yaw and pitch all stay put and only position changes.
+    if (forward !== 0) move(this.camera.forwardAxis(), forward);
+    if (right !== 0) move(this.camera.rightAxis(), right);
   }
 
   private centroid(): Pointer {

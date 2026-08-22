@@ -205,11 +205,18 @@ check(
   'it goes anywhere, including under the ground',
   out.belowGround < -500 && near(out.belowGroundRatio, 1, 1e-9),
 );
-check(
-  'W and S are opposites',
-  near(out.w.dz + out.s.dz, 0, Math.abs(out.w.dz) * 0.05) &&
-    near(out.w.dy + out.s.dy, 0, Math.abs(out.w.dy) * 0.05),
-);
+// Compared as directions, not distances: two separately timed key holds differ
+// by however much the machine was busy, which says nothing about the axis.
+{
+  const unit = m => {
+    const l = Math.hypot(m.dx, m.dy, m.dz);
+    return [m.dx / l, m.dy / l, m.dz / l];
+  };
+  const w = unit(out.w);
+  const b = unit(out.s);
+  const dot = w[0] * b[0] + w[1] * b[1] + w[2] * b[2];
+  check('W and S are opposite directions', near(dot, -1, 1e-6));
+}
 // Pitch is 0.8 rad at reset, so forward is (0, -sin .8, -cos .8): the descent
 // and the northward run are in that ratio, which is the check that this really
 // is the look vector and not a guess at it.
