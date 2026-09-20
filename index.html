@@ -342,7 +342,7 @@
           right: 8px;
           left: 8px;
           top: auto;
-          bottom: 44px;
+          bottom: 70px;
           width: auto;
         }
         .legend .entries {
@@ -552,6 +552,46 @@
         gap: 5px;
         cursor: pointer;
         user-select: none;
+      }
+      /*
+       * Which graphics API is drawing. Quiet by design — it is a fact about the
+       * page, not a control.
+       *
+       * Under the train count rather than in the control row along the bottom.
+       * That row is within about 50px of the screen edge on a phone, so
+       * anything added to it either pushes a control off or wraps the panel up
+       * into the legend; the clock panel grows downward with nothing beneath
+       * it, and a train count is already the same kind of line as this one.
+       */
+      .backend {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        margin-top: 4px;
+        color: var(--dim);
+        font-size: 10px;
+        letter-spacing: 0.03em;
+        white-space: nowrap;
+        cursor: default;
+      }
+      /*
+       * A lit dot, because the word alone is the same grey as the attribution
+       * and reads as more caption. The dot is the part you catch without
+       * looking; the colour is what it says.
+       */
+      .backend::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+        color: #6fd39a;
+        box-shadow: 0 0 5px currentColor;
+      }
+      /* Amber, not green: the fallback is working as designed but is not what
+         this was tuned on, and a report that omits it wastes everyone's time. */
+      .backend.webgl2::before {
+        color: #e0a83c;
       }
     </style>
   </head>

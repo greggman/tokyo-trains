@@ -494,8 +494,9 @@ async function main(): Promise<void> {
 
   let renderer: Renderer;
   let backend: Backend;
+  let backendReason: string | undefined;
   try {
-    ({renderer, backend} = await createRenderer(canvas));
+    ({renderer, backend, reason: backendReason} = await createRenderer(canvas));
   } catch (err) {
     fail(
       'Neither WebGPU nor WebGL2 could start: ' +
@@ -693,6 +694,7 @@ async function main(): Promise<void> {
     r => r.synthetic,
   ).length;
   ui.setSyntheticNote(syntheticCount);
+  ui.setBackend(backend, backendReason);
   ui.setLegend(
     legend,
     [

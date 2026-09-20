@@ -3,6 +3,7 @@
  */
 import {resolveLineFilter, type FilterGroup} from './filter.ts';
 import {nameIn, type Language} from './language.ts';
+import type {Backend} from '../render/api.ts';
 import {
   DAY_SEC,
   formatServiceDay,
@@ -212,6 +213,29 @@ export class AppUi {
 
     label.append(box, text);
     host.appendChild(label);
+  }
+
+  /**
+   * Which graphics API is actually driving the canvas.
+   *
+   * Worth a permanent corner of the screen rather than a console line: the two
+   * backends draw the same scene by different means, so "is this the WebGPU
+   * path?" is the first question any report about how this looks or performs
+   * has to answer, and the person looking is rarely the person who can open a
+   * console. Where WebGL2 won by default the tooltip carries the reason, which
+   * otherwise survives only in a console warning nobody read.
+   */
+  setBackend(backend: Backend, reason?: string): void {
+    const host = document.querySelector('.clock');
+    if (!host) return;
+
+    const tag = document.createElement('span');
+    tag.className = `backend ${backend}`;
+    tag.textContent = backend === 'webgpu' ? 'WebGPU' : 'WebGL2';
+    tag.title = reason
+      ? `Rendering with WebGL2 — WebGPU was unavailable: ${reason}`
+      : `Rendering with ${tag.textContent}`;
+    host.appendChild(tag);
   }
 
   /** Wire the two framing shortcuts. Search and a full selector arrive in M5. */
